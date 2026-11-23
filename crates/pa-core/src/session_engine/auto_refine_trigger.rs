@@ -204,9 +204,31 @@ mod tests {
         if persisted {
             manager.materialize_session_file(Some(tmp.path().join("session")));
         }
-        let mut session = AgentSession::new(Arc::new(agent), manager, Vec::new())
-            .await
-            .unwrap();
+        // The refinement stores the engine always wires: the digest
+        // context's store pair — the local half the session's own
+        // artifact dir implies, `None` for the pathless shape — so the
+        // review and refine paths find their stores exactly as a
+        // production session does.
+        let harness_digest = super::super::harness_digest::HarnessDigestContext {
+            dream_hint: super::super::harness_digest::DreamHint::Silent,
+            agent_dir: None,
+            entries_per_kind: crate::refinement::digest_entries_per_kind(None),
+            global_dir: tmp.path().join("harness"),
+            local_dir: crate::refinement::get_local_harness_state_dir(
+                manager.get_session_artifact_dir().as_deref(),
+            ),
+            include_ipython: false,
+            include_shell_examples: false,
+            include_refine: false,
+        };
+        let mut session = AgentSession::from_session_arc(
+            Arc::new(agent),
+            Arc::new(tokio::sync::Mutex::new(manager)),
+            Vec::new(),
+            Some(harness_digest),
+        )
+        .await
+        .unwrap();
         session.set_auto_refine(true, AutoRefineGates::default());
         session
     }
