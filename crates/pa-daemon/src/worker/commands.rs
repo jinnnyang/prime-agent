@@ -66,7 +66,7 @@ impl Worker {
             "wait_for_headless_completion" => {
                 self.handle_wait_for_headless_completion(payload).await
             }
-            "get_state" => self.handle_get_state(),
+            "get_state" => self.handle_get_state(payload),
             "get_messages" => self.handle_get_messages(payload),
             "get_session_messages" => self.handle_get_session_messages(payload).await,
             "get_session_header" => self.handle_get_session_header(),
@@ -110,6 +110,7 @@ impl Worker {
             "set_follow_up_mode" => self.handle_set_queue_mode("set_follow_up_mode", payload),
             "set_auto_retry" => self.handle_set_auto_retry(payload),
             "abort_retry" => self.handle_abort_retry(),
+            "retire_continuations" => self.handle_retire_continuations().await,
             "get_session_tree" => self.tree_navigation.get_session_tree(),
             "get_user_messages_for_forking" => self.tree_navigation.get_user_messages_for_forking(),
             "set_session_entry_label" => self.tree_navigation.set_session_entry_label(payload),
@@ -409,12 +410,18 @@ impl Worker {
         response_success(None, "abort_and_send_queued", None)
     }
 
-    fn handle_get_state(&self) -> DaemonResponse {
+    fn handle_get_state(&self, payload: &Value) -> DaemonResponse {
         if let Err(response) = self.require_created("get_state") {
             return response;
         }
         let (core, inputs) = self.summary_inputs();
         let summary = self.summary_locked(&core, inputs);
+        // Read the bash lane while the same core guard is held: a notice
+        // dequeued into a new turn between the summary and the count would
+        // otherwise report an idle turn with no outstanding work.
+        let outstanding = (payload.get("taskObservation").and_then(Value::as_str)
+            == Some("factory"))
+        .then(|| self.outstanding_background_jobs_locked(&core));
         drop(core);
         let mut data = serde_json::to_value(&summary).unwrap_or(Value::Null);
         // The owed background completions ride every state read: a child
@@ -425,6 +432,9 @@ impl Worker {
                 "pendingBackgroundCompletions".to_string(),
                 json!(self.pending_background_completions()),
             );
+            if let Some(outstanding) = outstanding {
+                object.insert("outstandingBackgroundJobs".to_string(), json!(outstanding));
+            }
         }
         response_success(None, "get_state", Some(data))
     }
@@ -737,6 +747,28 @@ impl Worker {
         // And the same eager agent abort.
         self.engine.abort_in_flight_turn();
         response_success(None, "abort_and_clear_queue", cleared.data)
+    }
+
+    /// The A2A cancel sends it so a stopped task's loop does not resume on
+    /// the context's next task.
+    async fn handle_retire_continuations(&self) -> DaemonResponse {
+        if let Err(response) = self.require_created("retire_continuations") {
+            return response;
+        }
+        let goal = match &self.agent_engine {
+            Some(engine) => engine.retire_continuations().await,
+            None => Ok(None),
+        };
+        let goal = match goal {
+            Ok(goal) => goal,
+            Err(error) => {
+                return response_failure(None, "retire_continuations", &format!("{error:#}"), None)
+            }
+        };
+        if let Some(goal) = goal {
+            super::persist_and_emit_goal_update(&self.core, &self.events, &goal);
+        }
+        response_success(None, "retire_continuations", None)
     }
 
     fn handle_get_last_assistant_text(&self) -> DaemonResponse {

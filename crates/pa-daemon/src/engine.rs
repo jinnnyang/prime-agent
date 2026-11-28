@@ -5,6 +5,20 @@
 
 use std::sync::Arc;
 
+/// One parked refinement outcome's idle-boundary apply, with who
+/// triggered the refinement (`None` when the engine has nothing parked).
+pub type PendingRefineApply<'a> = std::pin::Pin<
+    Box<
+        dyn std::future::Future<
+                Output = Option<(
+                    pa_core::session_engine::refine::RefinementSource,
+                    anyhow::Result<pa_core::session_engine::refine::CommittedRefinement>,
+                )>,
+            > + Send
+            + 'a,
+    >,
+>;
+
 use anyhow::Result;
 use pa_agent::abort::AbortSignal;
 use pa_core::session_engine::provider_adapter::json_round_trip;
@@ -150,17 +164,24 @@ pub trait SessionEngine: Send + Sync {
     /// reads the persisted setting at its build. Blocking: call off the runtime.
     fn set_auto_compaction_enabled(&self, _enabled: bool) {}
 
-    /// Consume a pending compact-trigger auto-refine review: the engine
-    /// resolves the model and runs the gated round. `Ok(None)` is every
-    /// silent outcome — no trigger armed, a gate drop, cooldown, or decline.
+    /// Consume a pending compact-trigger auto-refine round: the engine
+    /// reads the gates and, when one is due, spawns the refinement child
+    /// (fire-and-wake; its reply applies on arrival). `Ok` is every silent
+    /// outcome — no trigger armed, a gate drop, cooldown, an in-flight
+    /// round, or a spawned child.
     ///
     /// # Errors
     ///
-    /// Errors when the armed round itself fails (its model call).
-    fn consume_compact_auto_refine(
-        &self,
-    ) -> anyhow::Result<Option<pa_core::refinement::RefinementResult>> {
-        Ok(None)
+    /// Errors when the armed round's spawn itself fails.
+    fn consume_compact_auto_refine(&self) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    /// Apply the oldest parked refinement outcome at the session's idle boundary:
+    /// the worker's runner owns turn admission, so this never interleaves
+    /// with a running turn's rows. `None` when the engine has nothing parked.
+    fn apply_pending_refine_outcome(&self) -> PendingRefineApply<'_> {
+        Box::pin(async { None })
     }
 
     /// Run one branch summary (`navigate_tree` with `summarize`): summarize
@@ -293,14 +314,15 @@ pub trait SessionEngine: Send + Sync {
         None
     }
 
-    /// The session's assembled system prompt, when the engine can produce
-    /// it synchronously (the HTML export embeds it).
-    fn export_system_prompt(&self) -> Option<String> {
-        None
+    /// The session's assembled system prompt (the HTML export embeds it).
+    fn export_system_prompt(
+        &self,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send + '_>> {
+        Box::pin(async { None })
     }
 
     /// The session's registered tools for the export's tools section: built
-    /// now when not yet built; `None` mid-turn.
+    /// now when not yet built.
     fn export_tools(
         &self,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<Vec<Value>>> + Send + '_>> {
@@ -462,18 +484,36 @@ pub trait SessionEngine: Send + Sync {
         Box::pin(async { None })
     }
 
-    /// Run one refinement (the daemon `refine` command): plan, apply, and
-    /// persist the harness state.
+    /// Run the mechanical refinement rollback (the daemon `refine` command
+    /// with a `rollbackId`): invert the target refinement's applied edits
+    /// inline — no model pass, no child.
     ///
     /// # Errors
     ///
     /// Errors when the engine does not support refinement, or model
-    /// resolution, the session build, or the round fails.
-    fn run_refinement(
+    /// resolution, the session build, or the rollback fails.
+    fn run_rollback_refinement(
         &self,
         options: pa_core::session_engine::refine::RefineOptions,
     ) -> Result<Value> {
         let _ = options;
+        anyhow::bail!("This session does not support refinement")
+    }
+
+    /// Spawn the refinement child (the daemon `refine` command without a
+    /// `rollbackId`): fire-and-wake — the child plans and its proposal
+    /// applies when it settles. Answers the child's id.
+    ///
+    /// # Errors
+    ///
+    /// Errors when the engine does not support refinement, the session
+    /// build, or the spawn admission fails.
+    fn spawn_refinement_child(
+        &self,
+        options: pa_core::session_engine::refine::RefineOptions,
+        source: pa_core::session_engine::refine::RefinementSource,
+    ) -> Result<String> {
+        let _ = (options, source);
         anyhow::bail!("This session does not support refinement")
     }
 
