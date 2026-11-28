@@ -53,8 +53,6 @@ const KNOWN_FIELDS: &[&str] = &[
     "terminal",
     "images",
     "enabledModels",
-    "allowedModels",
-    "modelCatalog",
     "treeFilterMode",
     "chatDetail",
     "thinkingBudgets",
@@ -155,36 +153,31 @@ mod tests {
     }
 
     #[test]
-    fn model_catalog_visibility_loads_and_guards_typing() {
-        // The whole nested object parses when every member is well-typed.
-        let value: Value = serde_json::json!({
-            "modelCatalog": { "deny": ["*-preview", "databricks/dbrx"], "allow": ["prime-inference/*"] }
-        });
-        let settings = from_value_lenient(&value);
-        let model_catalog = settings.model_catalog.as_ref().unwrap();
-        assert_eq!(model_catalog.deny.as_ref().unwrap().len(), 2);
-        assert_eq!(model_catalog.allow.as_ref().unwrap().len(), 1);
-        assert!(!settings.extra.contains_key("modelCatalog"));
-
-        // A wrong-typed inner value drops the whole key out of extra (behaves
-        // as unset) instead of leaking the raw value into a later save.
-        let value: Value = serde_json::json!({
-            "modelCatalog": { "deny": "not-an-array" }
-        });
-        let settings = from_value_lenient(&value);
-        assert!(settings.model_catalog.is_none());
-        assert!(
-            !settings.extra.contains_key("modelCatalog"),
-            "a wrong-typed known field never rides extra into a save"
-        );
-    }
-
-    #[test]
     fn clean_document_strict_parses() {
         let value: Value = serde_json::json!({ "theme": "prime", "rlmMaxDepth": 4 });
         let settings = from_value_lenient(&value);
         assert_eq!(settings.theme.as_deref(), Some("prime"));
         assert_eq!(settings.rlm_max_depth, Some(4));
+    }
+
+    #[test]
+    fn removed_model_filter_keys_load_gracefully() {
+        let value: Value = serde_json::json!({
+            "allowedModels": ["prime-inference/*"],
+            "modelCatalog": { "allow": ["prime-inference/*"], "deny": ["*"] },
+            "theme": "prime",
+        });
+        let settings = from_value_lenient(&value);
+        assert_eq!(settings.theme.as_deref(), Some("prime"));
+        assert_eq!(
+            settings.extra.get("allowedModels"),
+            Some(&serde_json::json!(["prime-inference/*"])),
+            "the dead key is preserved untouched in extra, never parsed"
+        );
+        assert_eq!(
+            settings.extra.get("modelCatalog"),
+            Some(&serde_json::json!({ "allow": ["prime-inference/*"], "deny": ["*"] })),
+        );
     }
 
     #[test]

@@ -45,7 +45,7 @@ Decisions made in past syncs. Use them unless there is a reason not to.
 - **Test files**: take upstream's version, then port the fork's fields or helpers onto it.
 - **Helpers moved upstream** (for example `tests/support`): take upstream's helper. Add any fork-only field to it.
 - **Removed upstream features** (for example the private-auth path): follow upstream.
-- **Fork features** (for example the settings-driven model catalog filter): keep them and reconnect them to the new code.
+- **Fork features** (for example the self-hosted `prime-agent-catalog` source in `pa-models`): keep them and reconnect them to the new code.
 - **Security-hardened files** (for example `python_env.rs`): never take upstream's file wholesale. Merge upstream's additions into the fork's version, keep the fork's trust boundaries (the `!path_starts_with` HOME rule), and rerun that module's fork tests.
 - **Runner labels or CI comments**: take upstream's unless the fork has a reason.
 
