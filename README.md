@@ -38,6 +38,21 @@ Prime Agent is an open-source coding and research agent for general and long-run
 - The **[Recursive Language Model (RLM)](https://www.primeintellect.ai/blog/rlm)** treats context as variables (*prompt-as-a-variable*) and tools like recursive subagents as function calls (*programmatic tool /sub-agent calling*) inside a persistent REPL.
 - The **[Continual Harness](https://arxiv.org/abs/2605.09998)** stores supplemental prompts, memories, skill descriptions, and reusable subagent specifications as durable state that Prime Agent can refine through small, evidence-backed updates, local to the session by default.
 
+## About This Fork
+
+This repository is a maintained fork of [PrimeIntellect-ai/prime-agent](https://github.com/PrimeIntellect-ai/prime-agent). It exists for two reasons:
+
+- **A fork-owned model catalog:** the live catalog is pre-curated in the separate [prime-agent-catalog](https://github.com/jinnnyang/prime-agent-catalog) repository and served through a self-hosted snapshot. Model availability is decided at the catalog source, so no client-side filtering machinery is needed; the settings-driven visibility filters (`modelCatalog.allow/deny`) were removed accordingly (#126) and the removal is a standing fork policy.
+- **Independent product decisions:** the fork ships small, deliberate divergences from upstream (below) and keeps its own release line, while tracking upstream `main` closely — a supervised merge brings upstream work in as soon as it is useful, with conflicts always resolved in favor of the fork's standing decisions.
+
+Major changes on this branch, beyond upstream's own work:
+
+- **Pre-curated catalog** served from the fork-owned snapshot source; no client-side model filters (see `docs/upstream-sync-sop.md`, "Removed fork features").
+- **Diagnostics quality**: the missing-`uv` error names every searched location and separates the not-found verdict from install guidance; clipboard payloads are stripped of BOM and edge zero-width characters before they reach the terminal.
+- **Durability policy**: harness-state persist failures are logged instead of silently dropped (`persist_entry_logged` instead of `let _ =`), and dropped refinement writes leave a log line.
+- **Docs discipline**: an upstream-sync runbook ([docs/upstream-sync-sop.md](docs/upstream-sync-sop.md)) pins the sync procedure, the conflict-resolution rules, and the removed-feature list.
+- **Branding**: user-visible surfaces say Prime Agent; wire-protocol identifiers stay compatible (see [AGENTS.md](AGENTS.md)).
+
 ## Install
 
 Install the latest stable version with the one-command installer:
