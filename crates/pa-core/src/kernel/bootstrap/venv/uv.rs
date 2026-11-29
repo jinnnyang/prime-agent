@@ -143,7 +143,7 @@ fn resolve_uv(
     search.searched.push(tool_dir.to_path_buf());
 
     let mut message = format!(
-        "uv is required to set up the Python kernel. Install uv yourself: {UV_INSTALL_COMMAND}"
+        "uv was not found. uv is required to set up the Python kernel. Install uv yourself: {UV_INSTALL_COMMAND}"
     );
     if search.searched.is_empty() {
         message.push_str("\nNo location was searched: PATH is unset.");

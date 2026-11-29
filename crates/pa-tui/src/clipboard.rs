@@ -365,10 +365,18 @@ fn tmux_clipboard_blocked(carriable: bool, blocks: impl FnOnce() -> bool) -> Opt
     (carriable && blocks()).then(|| TMUX_CLIPBOARD_BLOCKED.to_string())
 }
 
+/// Edge pollution that never carries copy content: every character here is
+/// invisible in a terminal yet survives a paste, so a command like `dir`
+/// pastes as a name PowerShell cannot resolve (#93). Only the payload's
+/// edges are stripped: these characters can be meaningful inside content
+/// (ZWNJ shapes Arabic and Persian words), so the middle stays untouched.
+fn strip_invisible(text: &str) -> &str {
+    const ZERO_WIDTH: [char; 4] = ['\u{200B}', '\u{200C}', '\u{200D}', '\u{2060}'];
+    text.trim_start_matches('\u{FEFF}').trim_matches(ZERO_WIDTH)
+}
+
 fn copy_with_env(text: &str, sink: &mut OscSink, env: &Env) -> Result<CopyOutcome, String> {
-    // A leading BOM is never copy content: clip.exe keeps it as a real
-    // character, so pasting into PowerShell fails (#93).
-    let text = text.trim_start_matches('\u{FEFF}');
+    let text = strip_invisible(text);
     let remote = is_remote_session(env);
     // The cap gate is a length check, not the encoding: the local
     // helpers below take the raw payload, and only an OSC 52 write
@@ -443,6 +451,26 @@ mod tests {
         use base64::Engine;
         let mut sink = OscSink::Buffer(Vec::new());
         let result = copy_with_env("\u{FEFF}dir", &mut sink, &plain_env());
+        assert_eq!(result, Ok(CopyOutcome::Requested));
+        let OscSink::Buffer(bytes) = sink else {
+            panic!("the buffer sink stays a buffer");
+        };
+        let sequence = String::from_utf8(bytes).expect("an OSC 52 sequence is ASCII");
+        let encoded = sequence
+            .strip_prefix("\x1b]52;c;")
+            .and_then(|rest| rest.strip_suffix('\x07'))
+            .expect("the OSC 52 frame wraps the payload");
+        let copied = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .expect("the payload is base64");
+        assert_eq!(copied, b"dir");
+    }
+
+    #[test]
+    fn zero_width_characters_never_reach_the_clipboard() {
+        use base64::Engine;
+        let mut sink = OscSink::Buffer(Vec::new());
+        let result = copy_with_env("\u{200B}dir\u{200C}\u{2060}", &mut sink, &plain_env());
         assert_eq!(result, Ok(CopyOutcome::Requested));
         let OscSink::Buffer(bytes) = sink else {
             panic!("the buffer sink stays a buffer");
