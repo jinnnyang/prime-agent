@@ -2065,9 +2065,11 @@ class HarnessSearchTest(unittest.TestCase):
             self.assertEqual([entry.id for entry in state.search("session")], ["zz_newer", "aa_older", "solo"])
 
             # "session" matches 3 of 4 (log(1 + 4/3)), "quantum" 1 of 4 (log(1 + 4)): rare ranks first.
-            state.create_memory("Quantum note", "Only quantum annealing matters once.", id="rare")
-            state.entries["memory"]["rare"].updated_at = "2026-07-01T00:00:00+00:00"
-            self.assertEqual([entry.id for entry in state.search("session quantum")], ["rare", "zz_newer", "aa_older", "solo"])
+            state.create_prompt_note("Quantum note", "Only quantum annealing matters once.", id="rare")
+            state.entries["prompt"]["rare"].updated_at = "2026-07-01T00:00:00+00:00"
+            self.assertEqual(
+                [entry.id for entry in state.search("session quantum")], ["rare", "zz_newer", "aa_older", "solo"]
+            )
 
 
 class HarnessReadOnlyTests(unittest.TestCase):
@@ -2081,7 +2083,10 @@ class HarnessReadOnlyTests(unittest.TestCase):
             ):
                 state = get_harness_state()
                 state.create_memory("Note", "Seeded before the child", id="note")
-                before = state.file_path.read_bytes()
+                # Memory is page-backed: the seeded page file is the store the
+                # writes must not touch (harness_state.json may not exist yet).
+                page = state._memory_root / "pages" / "experience" / "note.md"
+                before = page.read_bytes()
                 with patch.dict(os.environ, {"RLM_HARNESS_READ_ONLY": "1"}):
                     writes = (
                         lambda: state.create_memory("New", "Local write"),
@@ -2094,7 +2099,7 @@ class HarnessReadOnlyTests(unittest.TestCase):
                         with self.assertRaisesRegex(RuntimeError, "refinement child"):
                             write()
                     self.assertEqual(state.get("memory", "note").content, "Seeded before the child")
-                self.assertEqual(state.file_path.read_bytes(), before)
+                self.assertEqual(page.read_bytes(), before)
                 self.assertFalse(global_dir.exists())
 
 
