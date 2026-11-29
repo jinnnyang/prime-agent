@@ -66,22 +66,24 @@ refine 的 `memory` 编辑在**全局作用域**下同样写页（`planner::appl
 
 ## 5. dream pass
 
-`pa-core::memory::dream` 提供可复现的那部分：
+页规则只有一个实现，在 kernel Python（`prime-agent-runtime/src/rlm/harness.py`）；Rust `pa-core::memory::dream` 提供宿主侧的可复现部分（到期判定、任务书、锁与 journal）。`prime-agent memory <op>` 是 kernel `rlm.harness.cli_dispatch` 的薄壳，两侧不会分叉。
 
-| 函数 | 作用 |
-|---|---|
-| `dream_due(agent_dir, now)` | journal + 页库决定是否该跑；返回种子（draft 优先、其次无证据、再次最久未更新） |
-| `clamp_next_at(now, requested)` | 下一次运行夹紧在 6 小时 ~ 14 天 |
-| `heartbeat_interval(next_at, now)` | 把选择的时间转成 `every Nh` |
-| `acquire_lock` / `release_lock` | 单 pass 锁，30 分钟视为陈旧 |
-| `append_journal` / `read_journal` | JSONL：visited / compressed / merged / promoted / removed / next_at / why |
-| `dream_prompt(decision)` | 子代理的任务书：允许的动作按优先级排列、抽取式压缩、删除的四条前置、同 pass 证据不能支持删除、预算 24 节点 / 3 轮 |
-| `plan_pass(agent_dir)` | **规则已能决定的动作**：`Promote`（`_promotion_verdict` 判出的下一格，带 `to` / `why`）、`Remove`（正文 < 120 字符 ∧ 无证据 ∧ 不在任何边端点 ∧ 非 disputed） |
-| `removal_eligible(page, links, today)` | **唯一的删除判据**：plan 与执行都调它（正文 < 120 字符 ∧ 无证据 ∧ 不是任何 relations 端点（出入双向）∧ 非 disputed ∧ 最近写入 ≥ 14 天）。日期不可解析时 fail-closed |
-| `merge_pages(keep, absorb)` | 由 pass 判定「两页同一结论」，代码只负责写：正文去重、证据带续行搬过去、所有 `target:` 改指存活页、被并页归档并记 `merged into <slug>`。同页 / 缺页 / `_entities` 拒绝 |
-| `promote_page` / `remove_page` | 执行上一条：前者按 `_promotion_verdict` 给的目标换 type、把页移到 `<type>/`、删掉旧目录里的副本并记一行 `history`；后者归档 + 墓碑。都只在条件成立时动手，否则返回 `false` |
+| 位置 | 函数 | 作用 |
+|---|---|---|
+| Rust `memory::dream` | `dream_due(agent_dir, now)` | journal + 页库决定是否该跑；返回种子（draft 优先、其次无证据、再次最久未更新） |
+| Rust | `clamp_next_at(now, requested)` | 下一次运行夹紧在 6 小时 ~ 14 天 |
+| Rust | `heartbeat_interval(next_at, now)` | 把选择的时间转成 `every Nh` |
+| Rust | `acquire_lock` / `release_lock` | 单 pass 锁，30 分钟视为陈旧 |
+| Rust | `append_journal` / `read_journal` | JSONL：visited / compressed / merged / promoted / removed / next_at / why |
+| Rust | `dream_prompt(decision)` | 子代理的任务书：允许的动作按优先级排列、抽取式压缩、删除的四条前置、同 pass 证据不能支持删除、预算 24 节点 / 3 轮 |
+| Rust | `ensure_prompt_file(...)` | 把任务书写到 `<agent dir>/memory/DREAM.md` |
+| kernel | `cli_dispatch` op=`plan` | **规则已能决定的动作**：`promote`（`_promotion_verdict` 判出的下一格，带 `to` / `why`）、`remove`（`_removal_refusal` 为 None 的页） |
+| kernel | `_removal_refusal(slug, root)` | **唯一的删除判据**：plan 与执行都调它（正文 < 120 字符 ∧ 无证据 ∧ 不是任何 relations 端点（出入双向）∧ 非 disputed ∧ 最近写入 ≥ 14 天）。日期不可解析时 fail-closed |
+| kernel | `merge_pages(keep, absorb, root)` | 由 pass 判定「两页同一结论」，代码只负责写：正文去重、证据带续行搬过去、所有 `target:` 改指存活页、被并页归档并记 `merged into <slug>`。同页 / 缺页 / `_entities` 拒绝 |
+| kernel | `_promote_memory_page(slug, to, root)` | 按证据挣到的目标格换 type、把页移到 `<type>/`、删掉旧目录里的副本并记一行 `history`；`--to` 只是校验不是授权 |
+| kernel | `_archive_memory_page` | 删除 = 归档 + 墓碑，不 unlink |
 
-**边界**：`plan_pass` 不含提炼 / 关联 / 抽象 / 合并——那四项需要 pass 的判断，代码只提供前置判定，避免"代码替模型拍板"。
+**边界**：`plan` 不含提炼 / 关联 / 抽象 / 合并——那四项需要 pass 的判断，代码只提供前置判定，避免"代码替模型拍板"。
 
 ## 6. dream 怎么被触发
 
@@ -111,8 +113,8 @@ refine 的 `memory` 编辑在**全局作用域**下同样写页（`planner::appl
 |---|---|
 | daemon 级调度（不依赖会话活着） | 未做，需要 cron store 的 agent 级分区（评审 F1–F5） |
 | `compress` / `abstract` 的执行 | 只有提示词（需要 pass 的下判断） |
-| 页写入的原子性 | 未做：`write_page` 仍是原地截断写，崩在半路会留下不可解析的页 |
 | 页的本地作用域 | 未做：只有全局一份页库，local 请求被明确拒绝 |
-| 写页路径注入 | 未做：`slug` 未校验字符集 |
 | 归因：`evidence` 的引用存在性校验 | 未做（只解析条数） |
-| kernel 与 Rust 两份写实现 | 未合并：评审建议把 kernel 的写退化成只读投影，写统一走 Rust |
+| `weight` 参与删除判据 | 不做：删除闸门不含 weight，设计 §4.1 已按此收口并记录理由 |
+
+已收口（批 2/批 3）：页写入走同目录临时文件 + rename 的原子写（`memory::write_atomically` / kernel `_write_text_atomically`）；`slug` 字符集校验（`memory::is_valid_slug` / kernel `_valid_slug`）；规则单实现——kernel 拥有页规则（晋升/删除/合并/记 pass），`prime-agent memory` CLI 是 `rlm.harness.cli_dispatch` 的薄壳，Rust 侧只保留读（索引、`dream_due`）与 refine 的 `write_page`。
