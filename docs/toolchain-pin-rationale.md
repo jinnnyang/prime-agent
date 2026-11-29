@@ -74,7 +74,7 @@ channel = "1.98.1"
 
 1. **`unused_async_trait_impl` 未来可能再变**。上游已把它标记为合并目标，1.99+ 可能真的移除。届时 `rust-toolchain.toml` 升版时这条 allow 会变成 `unknown lint` 而**显式报错** —— 这是预期的安全行为，修法是删掉旧名。
 2. **`rust-toolchain.toml` 与 CI 的 SHA pin 现在是两处真相**。`ci.yml` 里 `dtolnay/rust-toolchain@ce678459...` 的 SHA 与 `rust-toolchain.toml` 的 `"1.98.1"` 必须同步升级，否则本地和 CI 又会分叉。后续可以改成 workflow 读 `rust-toolchain.toml`，让真相只有一处。
-3. **fork 脱离上游后**，`ci.yml` 里 `PrimeIntellect-ai/prime-agent` 的 TS 参考下载（v0.9.8）会失效。届时需要把 v0.9.8 的 `prime-agent-0.9.8-linux-x64.tar.gz` 复制到本 fork 的 release，或改用 `PA_TS_REFERENCE` 指向本地 checkout。
+3. **已解决（2026-11-29 核实）**：`ci.yml` 不再从 `PrimeIntellect-ai/prime-agent` 下载 TS 参考（TS-parity 政策已随上游 #3870 废除）。`release.yml` 里的 v0.9.8 tgz 走的是 fork 无关的 R2 bucket（npm 迁移桥），不受 fork 分叉影响。
 
 ## 相关
 
