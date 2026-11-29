@@ -1,1 +1,0 @@
-- Copied output strips zero-width characters (zero-width space, joiners, word joiner) after the leading BOM, so a pasted command resolves instead of failing on invisible characters.
