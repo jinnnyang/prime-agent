@@ -172,10 +172,13 @@ pub fn run(options: &UpdateOptions) -> i32 {
         .track(client);
     });
     warn_http_base(&base);
-    println!(
-        "Updating to the latest version — fetching the installer from {}:",
-        installer::installer_script_url(Some(channel))
+    // The URL the run will actually fetch: the ps1 leg's on Windows-with-
+    // out-Git-Bash machines, the sh leg's elsewhere (#131).
+    let banner = installer::update_installer_url(Some(channel)).map_or_else(
+        || "Updating to the latest version:".to_string(),
+        |url| format!("Updating to the latest version — fetching the installer from {url}:"),
     );
+    println!("{banner}");
     match runtime.block_on(installer::run_installer(
         Some(channel),
         InstallerOutput::Inherit,
