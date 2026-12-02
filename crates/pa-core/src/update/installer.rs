@@ -1978,7 +1978,12 @@ echo "installed: 9.9.8-continuous.fedcba9876543210"
     /// `install.sh` while the ps1 leg fetched `install.ps1`).
     #[test]
     fn the_reported_url_follows_the_resolved_interpreter() {
+        // The URL builders read the process-global download base (env knob
+        // and recorded marker) per call; hold the env lock so the mutating
+        // tests around here cannot flip that global between the two calls
+        // of the same chain inside one assertion.
         use std::path::PathBuf;
+        let _env = env_lock();
         let bash = InstallerInterpreter::Bash(PathBuf::from("/bin/sh"));
         let power_shell =
             InstallerInterpreter::PowerShell(PathBuf::from("C:/Windows/powershell.exe"));
