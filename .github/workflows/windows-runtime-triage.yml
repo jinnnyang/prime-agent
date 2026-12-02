@@ -120,6 +120,15 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --locked -p pa-types --lib console -- --nocapture
+      # The clipboard copy regression (issue #133): the funnel's helper is
+      # the real Set-Clipboard driver, so the round trip asserts the real
+      # clipboard lands BOM-free (the pre-fix clip.exe pipe injected the
+      # UTF-16 BOM it stores as a real character).
+      - name: The Windows clipboard copy regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p pa-tui --lib clipboard -- --nocapture
       - name: Run the triage battery (the three scripted TUI scenarios)
         shell: bash
         run: |
