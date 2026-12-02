@@ -223,16 +223,12 @@ const HELPER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 /// The bounded wait's poll cadence.
 const PIPE_POLL: Duration = Duration::from_millis(20);
 
-/// Run `program` with `text` on its stdin: a helper that does not finish
-/// inside the cap is killed and reported as a failed copy.
+/// Run `program` with `text` on its stdin (UTF-8 bytes): a helper that does
+/// not finish inside the cap is killed and reported as a failed copy.
 fn pipe_to(program: &str, args: &[&str], text: &str) -> bool {
-    pipe_bytes(program, args, text.as_bytes().to_vec())
-}
-
-/// Run `program` with raw `payload` bytes on its stdin: the bounded wait and
-/// failure reporting of `pipe_to`, for helpers whose stdin contract is a
-/// byte-level encoding (`clip.exe`).
-fn pipe_bytes(program: &str, args: &[&str], payload: Vec<u8>) -> bool {
+    // The payload is owned up front: the writer thread outlives this call's
+    // borrow of `text`.
+    let payload = text.as_bytes().to_vec();
     let Ok(mut child) = Command::new(program)
         .args(args)
         .stdin(Stdio::piped())
@@ -317,20 +313,34 @@ fn copy_to_x11(text: &str) -> bool {
         || pipe_to("xsel", &["--clipboard", "--input"], text)
 }
 
-/// `clip.exe` reads its stdin as UTF-16 marked with a BOM, or as the active
-/// ANSI code page: raw UTF-8 bytes hit CP936-class pages and the copy arrives
-/// mojibake-transformed (#21). The BOM makes the payload code-page independent
-/// (the system may ship as 936 or as UTF-8 "worldwide language support").
-fn clip_stdin_payload(text: &str) -> Vec<u8> {
-    let mut payload = Vec::with_capacity(2 + text.len() * 2);
-    payload.extend_from_slice(&[0xFF, 0xFE]);
-    payload.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
-    payload
+/// The Windows copy: `Set-Clipboard` writes `CF_UNICODETEXT` itself, so the
+/// payload is code-page independent on the way in — `pipe_to` feeds the
+/// UTF-8 bytes and the driver below decodes them explicitly, never through
+/// the console's ANSI page (#21) — and BOM-free on the way out. The
+/// `clip.exe` pipe this replaced could not have both: its UTF-16 stdin
+/// contract needs the `FF FE` BOM to be detected, and `clip.exe` stores
+/// that BOM as a real character, so every copy arrived with U+FEFF glued
+/// to the front (#133, the injection half of #93 the #99/#109 leading-BOM
+/// trim could not reach).
+fn copy_to_clipboard_windows(text: &str) -> bool {
+    pipe_to("powershell", &POWERSHELL_CLIPBOARD_ARGS, text)
 }
 
-fn pipe_to_clip(text: &str) -> bool {
-    pipe_bytes("clip", &[], clip_stdin_payload(text))
-}
+/// The `Set-Clipboard` driver: decode the stdin bytes as UTF-8, place the
+/// string on the clipboard, and turn a failed write (`$?` — a clipboard
+/// another process holds open, a refusal) into exit 1, so the funnel falls
+/// through to the terminal channel instead of confirming a copy that did
+/// not happen.
+const POWERSHELL_CLIPBOARD_ARGS: [&str; 4] = [
+    "-NoProfile",
+    "-NonInteractive",
+    "-Command",
+    "$s = [Console]::OpenStandardInput(); \
+     $m = New-Object System.IO.MemoryStream; \
+     $s.CopyTo($m); \
+     Set-Clipboard -Value ([System.Text.Encoding]::UTF8.GetString($m.ToArray())); \
+     if (-not $?) { exit 1 }",
+];
 
 /// Copy text using a local platform tool or request delivery via the terminal.
 /// A terminal request has no acknowledgement from the local clipboard.
@@ -389,7 +399,7 @@ fn copy_with_env(text: &str, sink: &mut OscSink, env: &Env) -> Result<CopyOutcom
     } else {
         match std::env::consts::OS {
             "macos" => pipe_to("pbcopy", &[], text),
-            "windows" => pipe_to_clip(text),
+            "windows" => copy_to_clipboard_windows(text),
             _ => copy_on_linux(text, env),
         }
     };
@@ -623,7 +633,6 @@ mod tests {
     /// cannot pick up a console code page (#21).
     #[cfg(windows)]
     fn clipboard_text_base64() -> Option<String> {
-        use base64::Engine;
         let output = Command::new("powershell")
             .args([
                 "-NoProfile",
