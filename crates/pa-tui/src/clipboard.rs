@@ -618,17 +618,69 @@ mod tests {
         }
     }
 
+    /// The clipboard's plain text as base64 (UTF-8), `None` when it holds
+    /// none: the probe's save/restore rides the base64 so the round trip
+    /// cannot pick up a console code page (#21).
+    #[cfg(windows)]
+    fn clipboard_text_base64() -> Option<String> {
+        use base64::Engine;
+        let output = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "$c = Get-Clipboard -Raw; \
+                 if ($null -ne $c) { [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($c)) }",
+            ])
+            .stdin(Stdio::null())
+            .output()
+            .expect("powershell starts");
+        let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        (output.status.success() && !text.is_empty()).then_some(text)
+    }
+
+    /// RED-FIRST (issue #133): the Windows funnel's helper is the real
+    /// `Set-Clipboard` driver, so one `copy_with_env` round trip proves the
+    /// clipboard lands BOM-free — the pre-fix helper injected the UTF-16
+    /// BOM that `clip.exe` stores as a real character, and the exact-match
+    /// check reads `\u{FEFF}` + probe instead. The prior clipboard text is
+    /// saved and restored around the probe (best-effort: formats beyond
+    /// plain text are not preserved), and the restore runs before the
+    /// asserts so a failure does not leave the clipboard replaced.
     #[test]
-    fn the_clip_payload_is_bom_marked_utf16le_regardless_of_the_code_page() {
-        // Raw UTF-8 bytes are what a CP936-class code page decodes into
-        // mojibake (#21); the BOM-marked UTF-16 payload cannot be confused
-        // with whichever ANSI page the machine ships.
-        let payload = clip_stdin_payload("把产物部署过去");
-        assert_eq!(&payload[..2], &[0xFF, 0xFE]);
-        let expected: Vec<u8> = "把产物部署过去"
-            .encode_utf16()
-            .flat_map(u16::to_le_bytes)
-            .collect();
-        assert_eq!(&payload[2..], expected.as_slice());
+    #[cfg(windows)]
+    fn the_windows_copy_lands_on_the_real_clipboard_bom_free() {
+        use base64::Engine;
+        const PROBE: &str = "prime-agent clipboard probe 评审";
+        let from_base64 = |encoded: String, what: &str| {
+            String::from_utf8(
+                base64::engine::general_purpose::STANDARD
+                    .decode(encoded)
+                    .unwrap_or_else(|error| panic!("{what} is base64: {error}")),
+            )
+            .unwrap_or_else(|error| panic!("{what} is UTF-8: {error}"))
+        };
+
+        let prior =
+            clipboard_text_base64().map(|encoded| from_base64(encoded, "the saved clipboard"));
+
+        let result = copy_with_env(PROBE, &mut OscSink::Stdout, &plain_env());
+        let observed = clipboard_text_base64();
+
+        if let Some(text) = prior {
+            let _ = copy_with_env(&text, &mut OscSink::Stdout, &plain_env());
+        }
+
+        assert_eq!(
+            result,
+            Ok(CopyOutcome::Confirmed),
+            "the local helper confirmed the write"
+        );
+        let observed = observed.map(|encoded| from_base64(encoded, "the observed clipboard"));
+        assert_eq!(
+            observed.as_deref(),
+            Some(PROBE),
+            "the clipboard carries the probe exactly; a BOM-injecting copy reads \\u{{FEFF}} + probe"
+        );
     }
 }
