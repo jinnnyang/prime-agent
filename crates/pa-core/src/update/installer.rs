@@ -131,6 +131,31 @@ fn installer_script_route(
     })
 }
 
+/// The installer script URL `prime-agent update` will fetch on this
+/// machine: the trusted interpreter is resolved exactly as the run resolves
+/// it, so the banner names the URL that runs instead of the sh leg's
+/// (#131). `None` when no trusted interpreter exists — the run then
+/// reports its own refusal, which says far more than a URL would.
+#[must_use]
+pub fn update_installer_url(channel: Option<&str>) -> Option<String> {
+    InstallerInterpreter::trusted()
+        .ok()
+        .map(|interpreter| installer_url(&interpreter, channel))
+}
+
+/// The installer script URL the run under `interpreter` will actually fetch:
+/// the sh pair for the bash legs, the ps1 pair for the Windows PowerShell
+/// leg. The banner and the fetch share this decision, so the URL a user
+/// reads is the URL that runs (#131: the banner named `install.sh` while
+/// the ps1 leg fetched `install.ps1`).
+#[must_use]
+pub(crate) fn installer_url(interpreter: &InstallerInterpreter, channel: Option<&str>) -> String {
+    match interpreter {
+        InstallerInterpreter::PowerShell(_) => installer_ps1_script_url(channel),
+        InstallerInterpreter::Bash(_) => installer_script_url(channel),
+    }
+}
+
 /// The PowerShell leg's installer URL: the sh leg's route table spelled
 /// with the ps1 file names, the same fallback shape (the official domain's
 /// ps1 endpoint for stable, the nightly ps1 file under the base). The
@@ -381,10 +406,7 @@ pub async fn run_installer(
     // installed with); no trusted Git Bash takes the system PowerShell
     // and the ps1 route (#41).
     let interpreter = InstallerInterpreter::trusted()?;
-    let url = match &interpreter {
-        InstallerInterpreter::PowerShell(_) => installer_ps1_script_url(channel),
-        InstallerInterpreter::Bash(_) => installer_script_url(channel),
-    };
+    let url = installer_url(&interpreter, channel);
     let result = run_installer_from(&url, &interpreter, &prefix, channel, output).await;
     if result.is_ok() {
         if let Some(base) = &installed_from {
@@ -828,6 +850,12 @@ async fn fetch_script(url: &str, extension: &str) -> Result<(PathBuf, std::fs::F
 /// argues): on Windows the temp directory is user-scoped — the same
 /// trust domain as this process — and the unix shared-temp swap hazard
 /// does not exist there.
+///
+/// Windows hands out a READ-ONLY handle: PowerShell's `-File` open shares
+/// read only, so any live handle carrying write access makes it fail the
+/// open with `ERROR_SHARING_VIOLATION` — reported as a missing file, exit
+/// 1, installer never run (issue #131). The unix build keeps the writable
+/// handle it has always handed out; both legs read the same bytes.
 fn write_script(bytes: &[u8], extension: &str) -> Result<(PathBuf, std::fs::File)> {
     let script = std::env::temp_dir().join(format!(
         "prime-agent-update-{}.{}",
@@ -856,6 +884,16 @@ fn write_script(bytes: &[u8], extension: &str) -> Result<(PathBuf, std::fs::File
     script_file
         .seek(SeekFrom::Start(0))
         .with_context(|| format!("rewind {}", script.display()))?;
+    // Windows: PowerShell's `-File` re-opens this file by name and shares
+    // read only, so the child gets a read-only handle (issue #131). The
+    // writer is dropped first — Windows admits a restrictive share mask only
+    // once no live handle holds write access — and that ordering costs
+    // nothing here: the Windows temp directory is this user's own trust
+    // domain, so the by-name swap the write-then-hold order guards against
+    // is out of scope on that platform (see the doc comment above).
+    #[cfg(windows)]
+    let script_file =
+        std::fs::File::open(&script).with_context(|| format!("reopen {}", script.display()))?;
     Ok((script, script_file))
 }
 
@@ -901,12 +939,14 @@ impl InstallerInterpreter {
     /// Complete `command` for this interpreter's invocation form: the
     /// stdin legs run `-s --` with the script riding the child's stdin
     /// from the handle [`write_script`] returned; the PowerShell leg
-    /// runs `-File <script>` — the ps1 script's own header pins the file
-    /// invocation as the exit-code-faithful form (`-Command -` reads
-    /// stdin but does not carry `exit N` to the process exit code), and
-    /// the by-name open rides the user-scoped Windows temp directory
-    /// (the same trust domain as this process; the unix shared-temp
-    /// swap hazard does not exist) with an unguessable name.
+    /// runs `-File <script>`, and the by-name open rides the user-scoped
+    /// Windows temp directory (the same trust domain as this process; the
+    /// unix shared-temp swap hazard does not exist) with an unguessable
+    /// name. The file form is the installer's only faithful one: `-Command
+    /// -` reads stdin a LINE at a time, so the installer's functions, here-
+    /// strings and loops silently do nothing (measured: a multi-line probe
+    /// exited 0 with no output). It does carry `exit N` to the exit code,
+    /// which is the one claim the earlier comment here got wrong.
     fn invocation(
         &self,
         command: &mut tokio::process::Command,
@@ -1930,6 +1970,72 @@ echo "installed: 9.9.8-continuous.fedcba9876543210"
                 script_path.to_string_lossy().as_ref(),
             ],
             "the ps1 leg runs the file form with no stdin"
+        );
+    }
+
+    /// The banner and the fetch share one decision: the URL reported for an
+    /// interpreter is the URL that run fetches (issue #131: the banner named
+    /// `install.sh` while the ps1 leg fetched `install.ps1`).
+    #[test]
+    fn the_reported_url_follows_the_resolved_interpreter() {
+        // The URL builders read the process-global download base (env knob
+        // and recorded marker) per call; hold the env lock so the mutating
+        // tests around here cannot flip that global between the two calls
+        // of the same chain inside one assertion.
+        use std::path::PathBuf;
+        let _env = env_lock();
+        let bash = InstallerInterpreter::Bash(PathBuf::from("/bin/sh"));
+        let power_shell =
+            InstallerInterpreter::PowerShell(PathBuf::from("C:/Windows/powershell.exe"));
+        for channel in [None, Some("stable"), Some("beta")] {
+            assert_eq!(
+                installer_url(&bash, channel),
+                installer_script_url(channel),
+                "the bash legs report the sh script"
+            );
+            assert_eq!(
+                installer_url(&power_shell, channel),
+                installer_ps1_script_url(channel),
+                "the PowerShell leg reports the ps1 script"
+            );
+        }
+    }
+
+    /// RED-FIRST (issue #131): the ps1 leg re-opens the script BY NAME, and
+    /// PowerShell shares read only on that open — a live write handle makes
+    /// it fail with `ERROR_SHARING_VIOLATION`, which Windows PowerShell
+    /// reports as a missing file and exits 1 without running one line. This
+    /// test runs the real interpreter over the handle [`write_script`]
+    /// returned, so the fix that made the pin read-only is the only thing
+    /// that lets the script's own exit code and output through.
+    #[test]
+    #[cfg(windows)]
+    fn the_power_shell_leg_runs_a_script_the_funnel_wrote() {
+        let windir = std::env::var_os("WINDIR").filter(|value| !value.is_empty());
+        let interpreter = InstallerInterpreter::system_power_shell(windir.as_deref())
+            .expect("this Windows machine has its system PowerShell");
+        // The script both prints and exits nonzero, so one run proves it
+        // started AND that `exit N` reached the process exit code.
+        let (script, handle) =
+            write_script(b"Write-Output 'the funnel script ran'\nexit 7\n", "ps1")
+                .expect("the temp script");
+        let mut command = installer_child(&interpreter, Path::new("prefix"), None);
+        interpreter
+            .invocation(&mut command, &script, &handle, &[])
+            .expect("the form applies");
+        let captured = command.as_std_mut().output().expect("powershell starts");
+        let _ = std::fs::remove_file(&script);
+        let stdout = String::from_utf8_lossy(&captured.stdout);
+        assert!(
+            stdout.contains("the funnel script ran"),
+            "the ps1 leg ran the script (a sharing violation leaves stdout empty); stderr: {}",
+            String::from_utf8_lossy(&captured.stderr)
+        );
+        assert_eq!(
+            captured.status.code(),
+            Some(7),
+            "the script's own exit code survives -File; stderr: {}",
+            String::from_utf8_lossy(&captured.stderr)
         );
     }
 
