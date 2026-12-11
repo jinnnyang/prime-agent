@@ -1,1 +1,0 @@
-- Fixed copying from the TUI on Windows: every copy went through `clip.exe`'s UTF-16 pipe, whose BOM got stored as a real U+FEFF character, so pasted commands failed to resolve and repeated copies stacked invisible characters. The copy now goes through `Set-Clipboard`, which writes the clipboard BOM-free.
