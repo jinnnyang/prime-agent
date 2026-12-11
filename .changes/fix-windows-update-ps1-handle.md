@@ -1,1 +1,0 @@
-- Fixed `prime-agent update` on Windows machines without a Git Bash install: the PowerShell leg handed the installer script to `powershell -File` while still holding a writable handle, so every update died on a file-sharing violation before running a line. The update banner now also names the installer it actually fetches.

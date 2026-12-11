@@ -1,1 +1,0 @@
-- Removed the remaining scoped-models code so model selection always uses the full available catalog.
