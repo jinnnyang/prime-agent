@@ -187,6 +187,8 @@ fn view_options(
         cwd: PathBuf::from("/tmp"),
         session_dir: Some(session_dir.to_path_buf()),
         theme: "prime".to_string(),
+        theme_context: pa_tui::theme::ThemeLoadContext::default(),
+        theme_resolution: None,
         version: "0.0.0".to_string(),
         anchor_session_id: None,
         scope: None,
@@ -302,7 +304,6 @@ async fn panel_expand_drill_in_and_back_re_expands_the_tree() {
     // The drilled-in child's transcript: the tray carries the subagent session's `depth N` label
     // (TS `getTrayLocationLabel`).
     let child_options = pa_tui::interactive::InteractiveOptions {
-        models: None,
         socket_path: supervisor.socket.clone(),
         cwd: PathBuf::from("/tmp"),
         model_catalog: Vec::new(),

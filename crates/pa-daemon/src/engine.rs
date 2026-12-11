@@ -184,6 +184,17 @@ pub trait SessionEngine: Send + Sync {
         Box::pin(async { None })
     }
 
+    /// Whether a settled refinement outcome is still owed to the session:
+    /// parked for the runner's idle-boundary apply, or mid-apply/mid-emit.
+    /// `Worker::wait_until_idle` and `wait_until_quiescent` hold on this debt.
+    fn refine_outcome_owed(&self) -> bool {
+        false
+    }
+
+    /// Release one owed refinement outcome after the runner has emitted its
+    /// durable rows and event.
+    fn clear_refine_outcome_owed(&self) {}
+
     /// Run one branch summary (`navigate_tree` with `summarize`): summarize
     /// the abandoned branch's entries; the engine owns the model call.
     fn run_branch_summary(
@@ -262,6 +273,12 @@ pub trait SessionEngine: Send + Sync {
         let _ = path;
     }
 
+    /// Tell the engine which ephemeral tree-scoped swarm board path a
+    /// `--no-session` tree shares (inherited by spawned descendants).
+    fn set_board_path(&self, path: Option<std::path::PathBuf>) {
+        let _ = path;
+    }
+
     /// Capture the worker-owned durable leaf before the current prompt rows
     /// persist. Lazy engines restore model context only through this boundary;
     /// admission supplies the current rows once. This must not build a session.
@@ -293,6 +310,10 @@ pub trait SessionEngine: Send + Sync {
     /// the flags are authoritative and survive every session replacement.
     fn configure_create_model(&self, _selection: EngineModelSelection) {}
 
+    /// The create's model selection settled (after the saved-model restore),
+    /// plus whether the session continues an existing file.
+    fn configure_startup(&self, _is_continuing: bool) {}
+
     /// The create command's `--models` scope, plus whether the session
     /// continues an existing file: fresh sessions start on the first
     /// scoped model or the saved default; continuing sessions keep their own.
@@ -306,6 +327,9 @@ pub trait SessionEngine: Send + Sync {
 
     /// Set the session's resolved service-tier preference before the next request.
     fn configure_service_tier(&self, _tier: Option<pa_types::ai::ServiceTier>) {}
+
+    /// Set the transport the session's next request uses when it does not pin one.
+    fn configure_transport(&self, _transport: pa_core::settings::TransportSetting) {}
 
     /// The effective thinking level as a wire name (`"off"`, `"minimal"`, ...):
     /// the create-config flag (else the settings default, else `"medium"`),
@@ -391,6 +415,14 @@ pub trait SessionEngine: Send + Sync {
         None
     }
 
+    /// The session's last turn error and its epoch-ms recording time
+    /// (operator directive 2026-12-06): set when a turn settles with an
+    /// error, cleared by the next clean assistant reply. Engines without
+    /// turn tracking report `None`.
+    fn last_turn_error(&self) -> Option<(String, i64)> {
+        None
+    }
+
     /// Clears the stored note at the run boundary; engines without a note
     /// store do nothing.
     fn clear_progress_note(&self) {}
@@ -442,7 +474,7 @@ pub trait SessionEngine: Send + Sync {
 
     /// An agent message from one of this session's RLM children reached this
     /// session: the child's terminal no-reply notice can be withheld.
-    fn mark_child_reply(&self, _child_active_session_id: &str) {}
+    fn mark_child_reply(&self, _child_active_session_id: &str, _child_session_id: Option<&str>) {}
 
     /// The session's RLM children as wire snapshots (the `get_rlm_children`
     /// response and the context-tree children).
@@ -450,6 +482,21 @@ pub trait SessionEngine: Send + Sync {
         &self,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Vec<Value>> + Send + '_>> {
         Box::pin(async { Vec::new() })
+    }
+
+    /// Fold this session's semantic-edge ledger (and any descendant child
+    /// ledgers) into a Verifiers `SemanticEdgeSet`.
+    fn semantic_edges_export(
+        &self,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = pa_core::session_engine::semantic_edges::SemanticEdgeSet,
+                > + Send
+                + '_,
+        >,
+    > {
+        Box::pin(async { pa_core::session_engine::semantic_edges::SemanticEdgeSet::default() })
     }
 
     /// The connection-surface command catalog: prompt templates, then

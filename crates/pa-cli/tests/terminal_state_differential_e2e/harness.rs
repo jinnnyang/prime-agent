@@ -1055,7 +1055,6 @@ pub(crate) fn quiet_child_epilogue() {
 
 pub(crate) fn child_options(socket: PathBuf) -> InteractiveOptions {
     InteractiveOptions {
-        models: None,
         socket_path: socket,
         cwd: PathBuf::from("/tmp"),
         session_dir: None,
@@ -1097,6 +1096,8 @@ pub(crate) fn view_options(socket: PathBuf, anchor: Option<String>) -> AgentsVie
         cwd: PathBuf::from("/tmp"),
         session_dir: None,
         theme: "prime".to_string(),
+        theme_context: pa_tui::theme::ThemeLoadContext::default(),
+        theme_resolution: None,
         version: "0.0.0".to_string(),
         anchor_session_id: anchor,
         scope: None,

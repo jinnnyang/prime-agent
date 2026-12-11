@@ -93,6 +93,8 @@ fn view_options(socket: &Path, session_dir: &Path, notice: Option<String>) -> Ag
         cwd: PathBuf::from("/tmp"),
         session_dir: Some(session_dir.to_path_buf()),
         theme: "prime".to_string(),
+        theme_context: pa_tui::theme::ThemeLoadContext::default(),
+        theme_resolution: None,
         version: "0.0.0".to_string(),
         anchor_session_id: None,
         scope: None,
@@ -139,7 +141,6 @@ async fn the_refused_open_renders_both_ways_out_as_the_notice_panel() {
 
     // The refused open hands back to the agents view.
     let options = pa_tui::interactive::InteractiveOptions {
-        models: None,
         socket_path: daemon.socket.clone(),
         cwd: PathBuf::from("/tmp"),
         model_catalog: Vec::new(),

@@ -81,6 +81,7 @@ impl Worker {
             "set_mcp_static_token" => self.handle_set_mcp_static_token(payload).await,
             "remove_mcp_connection" => self.handle_remove_mcp_connection(payload).await,
             "get_rlm_children" => self.handle_get_rlm_children().await,
+            "get_semantic_edges" => self.handle_get_semantic_edges().await,
             "get_context_tree" => self.handle_get_context_tree().await,
             "get_commands" => self.handle_get_commands().await,
             "get_resource_snapshot" => self.handle_get_resource_snapshot().await,
@@ -332,6 +333,7 @@ impl Worker {
             // The queue parks and a plain prompt is rejected until a
             // resume site fires.
             core.queued_input_suspended = true;
+            core.abort_suspended_queue = true;
         }
         // Queue-INVISIBLE turn actions cancel: a direct prompt admitted on an idle
         // session never became a queue row, so the abort must resolve its waiting
@@ -362,12 +364,14 @@ impl Worker {
             cancel(&mut core.follow_up);
             clear_withdrawn_progress_note(&core, self.engine.as_ref());
         }
+        let _ = crate::worker::summary::emit_action_update_fresh(&self.core, &self.events);
         // A withdrawn continuation's pending guard already released at ITS admission,
         // so the withdraw clears nothing (a mirror clear could drop an unrelated guard).
         self.compaction.abort();
         // The in-flight turn's fetch cancels now, not at its next
         // streamed event.
         self.engine.abort_in_flight_turn();
+        self.idle_notify.notify_waiters();
         // An idle withdrawal has no turn-end event to refresh the roster.
         self.push_roster_delta();
     }
@@ -743,9 +747,12 @@ impl Worker {
         core.turn_cancelled = true;
         // The same TS `requestAbort()` suspension as the bare `abort`.
         core.queued_input_suspended = true;
+        core.abort_suspended_queue = true;
         drop(core);
+        let _ = crate::worker::summary::emit_action_update_fresh(&self.core, &self.events);
         // And the same eager agent abort.
         self.engine.abort_in_flight_turn();
+        self.idle_notify.notify_waiters();
         response_success(None, "abort_and_clear_queue", cleared.data)
     }
 

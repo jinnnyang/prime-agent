@@ -140,7 +140,7 @@ pub struct SessionEngine {
     pub skill_diagnostics: Vec<crate::skills::ResourceDiagnostic>,
     pub prompt_templates: Vec<PromptTemplate>,
     pub agents_files: Vec<crate::resources::ContextFile>,
-    pub system_prompt: String,
+    system_prompt_inputs: SystemPromptInputs,
     /// The same instance the kernel `goal.*` host handlers reach, so `/goal`
     /// and `goal.complete()` observe one state machine.
     pub goal_driver: std::sync::Arc<tokio::sync::Mutex<super::goal_driver::GoalDriver>>,
@@ -163,6 +163,9 @@ pub struct SessionEngine {
     /// The progress-note store the `rlm.progress.note` handler throttles
     /// into; the embedding mirrors the Arc for sync reads.
     pub rlm_progress_notes: std::sync::Arc<super::rlm_host::RlmProgressNotes>,
+    /// The session's RLM host bridge: embeddings mirror it to swap the
+    /// `rlm.find_models` registry in place on `/reload` and catalog refreshes.
+    pub rlm_bridge: std::sync::Arc<super::rlm_host::RlmHostBridge>,
     /// The session's kernel provisioner. The engine is the STRONG owner on
     /// purpose: the `ipython` tool on the agent and the compaction
     /// kernel-state probe on the session hold weak references, because the
@@ -171,6 +174,63 @@ pub struct SessionEngine {
     /// loops the graph and keeps a dropped session's kernel process alive
     /// until the process exits.
     pub(crate) provisioner: std::sync::Arc<crate::kernel::provisioner::IpythonKernelProvisioner>,
+}
+
+/// Everything the session's system prompt is built from except the
+/// model, captured at creation: the creation and every model switch build
+/// through [`SystemPromptInputs::build`], so only the model-dependent parts
+/// (the image-input line, the per-model prompt extras) change.
+#[allow(clippy::struct_excessive_bools)] // the session-kind flags mirror the prompt options
+struct SystemPromptInputs {
+    settings: crate::settings::SettingsManager,
+    /// Only the prompt fields: the replacement prompt, the appended
+    /// prompt, and the AGENTS.md context files.
+    resources: crate::resources::LoadedResources,
+    skills: Vec<crate::skills::Skill>,
+    selected_tools: Vec<String>,
+    cwd: String,
+    messages_path: Option<String>,
+    generic_mcp_servers: Vec<String>,
+    rlm_depth: u32,
+    factory_child: Option<crate::prompts::FactoryChild>,
+    refine_child: bool,
+    daemonless: bool,
+    /// Whether the `python_repl` cell wait budget is armed for this session
+    /// (a completion lane exists): over-budget cells auto-background and
+    /// their completion notice wakes the session.
+    cell_wait_budget: bool,
+    can_spawn: bool,
+    agent_dir: PathBuf,
+}
+
+impl SystemPromptInputs {
+    /// The prompt for `model`, plus the model-prompt map's errors.
+    fn build(&self, model: &super::turn_boundary::ModelInfo) -> (String, Vec<String>) {
+        let model_prompts = crate::prompts::model_prompts::load_model_prompts(
+            Some(&format!("{}/{}", model.provider, model.id)),
+            &self.agent_dir,
+        );
+        let system_prompt = crate::prompts::system_prompt::build_system_prompt(
+            &crate::prompts::system_prompt::BuildSystemPromptOptions {
+                settings: &self.settings,
+                resources: &self.resources,
+                skills: &self.skills,
+                selected_tools: self.selected_tools.iter().map(String::as_str).collect(),
+                model_prompt_extras: model_prompts.extras.as_deref(),
+                model_input: &model.input,
+                cwd: self.cwd.clone(),
+                messages_path: self.messages_path.clone(),
+                generic_mcp_servers: self.generic_mcp_servers.clone(),
+                rlm_depth: self.rlm_depth,
+                factory_child: self.factory_child,
+                refine_child: self.refine_child,
+                daemonless: self.daemonless,
+                cell_wait_budget: self.cell_wait_budget,
+                can_spawn: self.can_spawn,
+            },
+        );
+        (system_prompt, model_prompts.errors)
+    }
 }
 
 /// Skill overrides for built-in integrations the user is not logged into,
@@ -268,6 +328,7 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
             usage_store: config.usage_store.clone(),
             progress_note_emit: config.progress_note_emit.clone(),
             inbox: config.inbox.clone(),
+            board_log_path: config.conversation_log_path.clone(),
         },
         config.queued_goal_context_purge.clone(),
         config.cron_store.clone(),
@@ -297,6 +358,7 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
     // Captured before `settings` moves into the resource loader: the
     // default cell time limit (default 60s, `0` disables).
     let python_cell_timeout_ms = settings.get_python_cell_timeout_ms();
+    let bash_await_timeout_ms = settings.get_bash_await_timeout_ms();
     let web_search_provider = settings.get_web_search_provider();
     let (mcp_skill_overrides, generic_mcp_servers, built_manager) =
         mcp_gating(&settings, config.agent_dir.clone()).await?;
@@ -513,12 +575,26 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
         .await
         .map_err(|join| anyhow::anyhow!("websearch key resolve join failed: {join}"))?
     };
-    // The cell wait budget: daemon-backed sessions arm the settings default
-    // (60s, `0` disables); a cell that outlives it auto-backgrounds (it keeps
-    // running; its completion lands in the inbox). Daemonless sessions keep
-    // `await bash()` unbounded by design (#3523), so no budget arms there.
-    let cell_timeout_ms =
-        super::runtime_wiring::arm_cell_timeout_ms(config.daemonless, python_cell_timeout_ms);
+    // The background-cell lane: the embedding's own sink (the daemon worker
+    // admits the completion through its notice seam), or — for a daemonless
+    // embedding that registered the in-process notice lane (the print host's
+    // wake) — the same steering sink the bash completions ride, defaulted
+    // here (T-0328) so an auto-backgrounded cell's [cell-done] notice
+    // reaches the model instead of vanishing with no worker to admit it.
+    let on_background_cell = config.on_background_cell.clone().or_else(|| {
+        config.bash_notice_wake.as_ref().map(|wake| {
+            super::bash_notices::in_process_background_cell_sink(wake, &bash_notice_agent)
+        })
+    });
+    // The cell wait budget arms exactly when that lane exists: a cell that
+    // outlives it auto-backgrounds (it keeps running; its completion lands
+    // in the inbox or as a steered notice row). Daemonless embeddings with
+    // no lane at all keep #3523's unbounded cell — detaching there would
+    // drop the completion.
+    let cell_timeout_ms = super::runtime_wiring::arm_cell_timeout_ms(
+        on_background_cell.as_ref(),
+        python_cell_timeout_ms,
+    );
     // The session's cell wake: an embedding-supplied one (the daemon worker
     // fires it on user/inbox arrivals), else a private never-fired one.
     let cell_wake = config.cell_wake.clone().unwrap_or_default();
@@ -533,8 +609,9 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
         websearch_env,
         session_artifact_dir,
         cell_timeout_ms,
-        cell_wake,
-        config.on_background_cell.clone(),
+        bash_await_timeout_ms,
+        cell_wake.clone(),
+        on_background_cell,
         on_restore,
         config.on_background_work_settled.clone(),
         on_unavailable_skills,
@@ -591,48 +668,50 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
         });
     }
 
-    let model_prompts = crate::prompts::model_prompts::load_model_prompts(
-        Some(&format!("{}/{}", model_info.provider, model_info.id)),
-        &config.agent_dir,
-    );
-    if !model_prompts.errors.is_empty() {
+    let system_prompt_inputs = SystemPromptInputs {
+        settings: refinement_settings.reopen(),
+        resources: crate::resources::LoadedResources {
+            agents_files: resources.agents_files.clone(),
+            system_prompt: resources.system_prompt.clone(),
+            append_system_prompt: resources.append_system_prompt.clone(),
+            ..Default::default()
+        },
+        skills: model_visible_skills.clone(),
+        selected_tools: active_tool_names.clone(),
+        cwd: cwd.display().to_string(),
+        messages_path: conversation_log.clone(),
+        generic_mcp_servers,
+        // A spawned child's prompt must read "depth: N (not root)" with
+        // the child-agent reply doctrine, never the root identity.
+        rlm_depth: config.rlm_depth.unwrap_or(0),
+        // An empty contract (a state with no outputs) has nothing to emit.
+        factory_child: config.factory_child.then_some(
+            if config.factory_contract.as_ref().is_some_and(|contract| {
+                pa_factory::Contract::from_json(contract)
+                    .is_ok_and(|contract| !contract.outputs.is_empty())
+            }) {
+                crate::prompts::FactoryChild::Emit
+            } else {
+                crate::prompts::FactoryChild::FinalMessage
+            },
+        ),
+        refine_child: config.refine_child,
+        daemonless: config.daemonless,
+        // The daemonless cell-wait line must match the wiring: the
+        // budget arms only where a completion lane exists.
+        cell_wait_budget: cell_timeout_ms.is_some_and(|ms| ms > 0),
+        can_spawn: config.rlm_subagent_host.is_some(),
+        agent_dir: config.agent_dir.clone(),
+    };
+    let (system_prompt, model_prompt_errors) = system_prompt_inputs.build(&model_info);
+    if !model_prompt_errors.is_empty() {
         boot_notice_rows
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(crate::prompts::model_prompts::model_prompt_error_message(
-                &model_prompts.errors,
+                &model_prompt_errors,
             ));
     }
-    let system_prompt = crate::prompts::system_prompt::build_system_prompt(
-        &crate::prompts::system_prompt::BuildSystemPromptOptions {
-            settings: &refinement_settings,
-            resources: &resources,
-            skills: &model_visible_skills,
-            selected_tools: active_tool_names.iter().map(String::as_str).collect(),
-            model_prompt_extras: model_prompts.extras.as_deref(),
-            model_input: &model_info.input,
-            cwd: cwd.display().to_string(),
-            messages_path: conversation_log.clone(),
-            generic_mcp_servers,
-            // A spawned child's prompt must read "depth: N (not root)" with
-            // the child-agent reply doctrine, never the root identity.
-            rlm_depth: config.rlm_depth.unwrap_or(0),
-            // An empty contract (a state with no outputs) has nothing to emit.
-            factory_child: config.factory_child.then_some(
-                if config.factory_contract.as_ref().is_some_and(|contract| {
-                    pa_factory::Contract::from_json(contract)
-                        .is_ok_and(|contract| !contract.outputs.is_empty())
-                }) {
-                    crate::prompts::FactoryChild::Emit
-                } else {
-                    crate::prompts::FactoryChild::FinalMessage
-                },
-            ),
-            refine_child: config.refine_child,
-            daemonless: config.daemonless,
-            can_spawn: config.rlm_subagent_host.is_some(),
-        },
-    );
 
     // Captured before the digest context moves the local harness dir and
     // the loop wiring moves the session model: the factory host bridge's
@@ -740,7 +819,12 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
         std::sync::Arc::clone(&request_timing_wiring),
         stream_fn,
     );
-    let side_question_stream_fn = std::sync::Arc::clone(&timing_stream_fn);
+    // The side question's agent converts with the loop default, not the
+    // session's `convert_to_llm`, so the image gate rides its stream fn.
+    let side_question_stream_fn = super::image_gate::gate_stream_fn(
+        refinement_settings.reopen(),
+        std::sync::Arc::clone(&timing_stream_fn),
+    );
     let semantic_recorder = config.semantic_edges.take().map(|identity| {
         std::sync::Arc::new(super::semantic_edges::SemanticEdgeRecorder::open(identity))
     });
@@ -756,7 +840,7 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
         // (TS `sdk.ts` passes `sessionManager.getSessionId()`).
         session_id: Some(session_id),
         initial_state: AgentInitialState {
-            system_prompt: Some(system_prompt.clone()),
+            system_prompt: Some(system_prompt),
             model: Some(model),
             thinking_level: Some(thinking_level),
             tools: Some(tools),
@@ -993,7 +1077,7 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
         skill_diagnostics: resources.skill_diagnostics,
         prompt_templates: resources.prompts,
         agents_files: resources.agents_files,
-        system_prompt,
+        system_prompt_inputs,
         goal_driver,
         queued_goal_context_purge: config.queued_goal_context_purge.clone(),
         mcp_manager,
@@ -1002,23 +1086,35 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
         usage_store: wiring.usage_store,
         factory_host,
         rlm_progress_notes: Arc::clone(&wiring.rlm.notes),
+        rlm_bridge: wiring.rlm,
         provisioner,
     })
 }
 
 impl SessionEngine {
-    /// After a model switch, the `model.info` handler and the usage
-    /// estimate's context window follow the model the session now runs.
-    pub fn update_model_facts(&self, model: &pa_types::ai::Model) {
+    /// After a model switch, the `model.info` handler, the usage
+    /// estimate's context window, and the system prompt follow the model
+    /// the session now runs. The agent loop reads the prompt when a run
+    /// starts, so a run in flight keeps its prompt and the next run reads
+    /// the new one. Model-prompt map errors were reported at creation.
+    pub async fn update_model_facts(&self, model: &pa_types::ai::Model) {
+        let model_info = super::turn_boundary::ModelInfo {
+            id: model.id.clone(),
+            provider: model.provider.clone(),
+            input: model.input.clone(),
+        };
+        let (system_prompt, _) = self.system_prompt_inputs.build(&model_info);
+        self.session.agent().set_system_prompt(system_prompt).await;
         super::turn_boundary::TurnBoundaryRequests::rebind_model_facts(
             &self.turn_boundary,
-            super::turn_boundary::ModelInfo {
-                id: model.id.clone(),
-                provider: model.provider.clone(),
-                input: model.input.clone(),
-            },
+            model_info,
             (model.context_window > 0).then_some(model.context_window),
         );
+    }
+
+    /// The system prompt the session's next run sends.
+    pub async fn system_prompt(&self) -> String {
+        self.session.agent().system_prompt().await
     }
 
     /// A weak reference for lock-free kernel liveness probes without
@@ -1038,6 +1134,21 @@ impl SessionEngine {
             .upgrade()
             .and_then(|provisioner| provisioner.manager())
             .is_some_and(|manager| manager.has_background_work())
+    }
+
+    /// Whether the session's kernel has live backgrounded Python cells:
+    /// detached cells whose terminal outcome is not yet admitted (the
+    /// provisioner-level count, so a replacement manager cannot hide an
+    /// older pending notice). Unlike [`Self::has_background_bash`],
+    /// lingering background `bash()` handles do not count — the
+    /// daemonless print drive must not stay open for a detached process
+    /// the model left behind when it finished, while a cell that is
+    /// still running keeps holding it.
+    #[must_use]
+    pub fn has_background_cells(&self) -> bool {
+        self.kernel_provisioner_weak()
+            .upgrade()
+            .is_some_and(|provisioner| provisioner.pending_detached_completions() > 0)
     }
 
     /// Expand a `/skill:<name>` submission into its `<skill>` block for

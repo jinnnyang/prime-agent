@@ -333,6 +333,20 @@ impl Supervisor {
         })
     }
 
+    /// Route fresh provider-catalog skipped-entry warnings into the supervisor's
+    /// rotating daemon log (`paths::daemon_log_path`).
+    pub(crate) fn wire_catalog_warning_sink(&self) {
+        let catalog_log = paths::RotatingLog::new(paths::daemon_log_path(
+            &self.options.socket_path,
+            &self.options.agent_dir,
+        ));
+        let catalog =
+            pa_core::models::catalog_for(Some(&self.options.agent_dir.join("models.json")));
+        catalog.set_warning_sink(move |message| {
+            catalog_log.append(&format!("[{}] {message}", util::now_iso()));
+        });
+    }
+
     /// Bind the client socket, adopt or relaunch persisted workers, serve.
     ///
     /// # Errors
@@ -368,6 +382,9 @@ impl Supervisor {
         }
         // Live model catalog (both fetch layers): the supervisor keeps the disk caches warm
         // for every worker it spawns — startup refresh plus the hourly loop, fire-and-forget.
+        // Detached supervisors discard stderr, so route fresh-fetch skip summaries into the
+        // rotating daemon log before the startup and hourly refreshes fire.
+        self.wire_catalog_warning_sink();
         let _ = pa_core::models::startup_refresh(&self.options.agent_dir);
         pa_core::models::spawn_hourly_refresh(&self.options.agent_dir);
         // The plugins service catalog's keep-warm (the `/mcp` view's remote catalog): same
@@ -416,7 +433,12 @@ impl Supervisor {
         // at the same path survives this supervisor's exit.
         *self.bound_socket_identity.lock().unwrap() =
             socket::socket_identity(&self.options.socket_path);
-        socket::restrict_socket_path(&self.options.socket_path);
+        if let Err(error) = socket::restrict_socket_path(&self.options.socket_path) {
+            drop(listener);
+            let identity = self.bound_socket_identity.lock().unwrap().clone();
+            socket::cleanup_socket_path_after_close(&self.options.socket_path, identity);
+            return Err(error);
+        }
         match crate::compaction_supervision::TerminalCompactionJournal::open(
             &self.descriptor_dir.join("compaction-supervision.jsonl"),
         ) {

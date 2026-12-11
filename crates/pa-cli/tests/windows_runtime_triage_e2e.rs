@@ -215,7 +215,6 @@ async fn wait_for_daemon(socket: &Path) {
 /// engine, the isolated session dir, no networked model, no onboarding.
 fn tui_options(socket: &Path, session_dir: &Path, script: &Path) -> InteractiveOptions {
     InteractiveOptions {
-        models: None,
         socket_path: socket.to_path_buf(),
         cwd: session_dir.to_path_buf(),
         model_catalog: Vec::new(),
@@ -597,6 +596,8 @@ async fn subagent_session_stays_a_distinct_store_entry() {
         cwd: dir.path().to_path_buf(),
         session_dir: Some(session_dir.clone()),
         theme: "prime".to_string(),
+        theme_context: pa_tui::theme::ThemeLoadContext::default(),
+        theme_resolution: None,
         version: "0.0.0".to_string(),
         anchor_session_id: None,
         scope: None,

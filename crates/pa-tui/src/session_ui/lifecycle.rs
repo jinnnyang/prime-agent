@@ -67,7 +67,6 @@ impl SessionUi {
             session_dir: options.session_dir.clone(),
             script_path: options.script_path.clone(),
             model_selection: options.model_selection.clone(),
-            models: options.models.clone(),
             model_catalog: options.model_catalog.clone(),
             model_configured_providers: options.model_configured_providers.clone(),
             model_recent_models: options.model_recent_models.clone(),
@@ -80,6 +79,9 @@ impl SessionUi {
             tree_filter_mode: crate::tree_list::filter_mode_from_str(&options.tree_filter_mode),
             branch_summary_skip_prompt: options.branch_summary_skip_prompt,
             last_status_index: None,
+            theme_override_applied: false,
+            theme_preview_active: false,
+            pending_startup_theme: None,
             show_images: options.show_images,
             fullscreen_mouse: options.fullscreen_mouse,
             service_tier: None,
@@ -147,6 +149,7 @@ impl SessionUi {
             skill_commands_cache: Vec::new(),
             bash_activities: serde_json::json!({"activities": []}),
             bash_list_epoch: 0,
+            session_closed: false,
             bash_updates: activity_updates.bash,
             factory_graph: serde_json::json!({"runs": []}),
             factory_overview: serde_json::json!({"runs": []}),
@@ -215,6 +218,7 @@ impl SessionUi {
             copies: Vec::new(),
             pressed_hyperlink: None,
             left_mouse_dragged: false,
+            dismissed_selection_on_press: false,
             opened_urls: Vec::new(),
             pressed_click: None,
             click_adoption_emitted: false,
@@ -475,7 +479,9 @@ impl SessionUi {
         // land in the autocomplete provider when the response arrives.
         self.spawn_command_catalog_refresh();
         // The dock's bash rows follow the same `dock_fold` contract; a failed fold
-        // fetch leaves the cleared registry (the 2s poll refills).
+        // fetch leaves the cleared registry (the 2s poll refills). The attached
+        // session is live, so its kernel-bash list flows again.
+        self.session_closed = false;
         match dock_fold {
             DockFold::FirstFrame | DockFold::Fresh => {
                 self.bash_activities = serde_json::json!({"activities": []});
@@ -875,6 +881,9 @@ impl SessionUi {
 }
 
 #[cfg(all(test, unix))]
+pub(super) use backfill_tests::mock_session_with_handler;
+
+#[cfg(all(test, unix))]
 mod backfill_tests {
     use super::*;
     use serde_json::json;
@@ -894,6 +903,25 @@ mod backfill_tests {
         backfill_tx: mpsc::UnboundedSender<TranscriptPageNote>,
         capabilities: &[&str],
     ) -> (SessionUi, tokio::task::JoinHandle<()>) {
+        mock_session_with_handler(socket, backfill_tx, capabilities, |kind, _| {
+            (kind == "get_messages").then(|| {
+                json!({"messages": [{"role": "user", "content": "rebuilt transcript", "timestamp": 1}]})
+            })
+        })
+        .await
+    }
+
+    /// Mock session whose daemon server delegates each incoming command to `handle_command`
+    /// (`None` falls back to the standard `attach` snapshot or `{}`).
+    pub(in crate::session_ui) async fn mock_session_with_handler<F>(
+        socket: &std::path::Path,
+        backfill_tx: mpsc::UnboundedSender<TranscriptPageNote>,
+        capabilities: &[&str],
+        mut handle_command: F,
+    ) -> (SessionUi, tokio::task::JoinHandle<()>)
+    where
+        F: FnMut(&str, &Value) -> Option<Value> + Send + 'static,
+    {
         let listener = tokio::net::UnixListener::bind(socket).unwrap();
         let mut hello = serde_json::to_vec(&json!({
             "type": "daemon_hello",
@@ -910,8 +938,9 @@ mod backfill_tests {
             let mut lines = BufReader::new(read).lines();
             while let Some(line) = lines.next_line().await.unwrap() {
                 let request: Value = serde_json::from_str(&line).unwrap();
-                let kind = request["command"]["type"].as_str().unwrap();
-                let data = match kind {
+                let command = &request["command"];
+                let kind = command["type"].as_str().unwrap();
+                let data = handle_command(kind, command).unwrap_or_else(|| match kind {
                     "attach" => json!({
                         "activeSessionId": "s1", "snapshot": {
                             "activeSessionId": "s1", "summary": {"id": "s1", "cwd": "/tmp"},
@@ -920,11 +949,8 @@ mod backfill_tests {
                         }, "replay": {"status": "complete", "toSequence": 0},
                         "lastEventSequence": 0,
                     }),
-                    "get_messages" => {
-                        json!({"messages": [{"role": "user", "content": "rebuilt transcript", "timestamp": 1}]})
-                    }
                     _ => json!({}),
-                };
+                });
                 let mut reply = serde_json::to_vec(&json!({
                     "type": "response", "id": request["id"], "command": kind,
                     "success": true, "data": data,
@@ -1386,6 +1412,61 @@ mod backfill_tests {
         .expect("mock session open and reload outcome complete within ten seconds");
     }
 
+    #[tokio::test]
+    async fn reload_outcome_preserves_invalid_theme_warning_after_success_note() {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let dir = tempfile::tempdir().unwrap();
+            let socket = dir.path().join("reload-theme-warn.sock");
+            let (mut session, server) = mock_session(&socket, mpsc::unbounded_channel().0).await;
+            session.client_settings = Some(std::sync::Arc::new(
+                crate::client_settings::ThemeStubSettings::new(
+                    Some("missing-custom-theme"),
+                    crate::theme::ThemeLoadContext::default(),
+                ),
+            ));
+            let mut view = AgentView::new(crate::theme::Theme::builtin(
+                "prime",
+                crate::theme::ColorMode::TrueColor,
+            ));
+            session
+                .apply_reload_outcome(
+                    Ok(crate::session_ui::settings::ReloadOutcome {
+                        catalog_warning: None,
+                        theme_context: crate::theme::ThemeLoadContext::default(),
+                    }),
+                    &mut view,
+                )
+                .await;
+
+            let statuses: Vec<(&str, crate::chat::StatusKind)> = view
+                .chat
+                .iter()
+                .filter_map(|entry| match entry {
+                    ChatEntry::Status { text, kind } => Some((text.as_str(), kind.clone())),
+                    _ => None,
+                })
+                .collect();
+            assert!(
+                statuses.iter().any(|(text, kind)| {
+                    text.contains("Reloaded keybindings, skills, prompts, themes")
+                        && *kind == crate::chat::StatusKind::Info
+                }),
+                "reload confirmation missing: {statuses:?}"
+            );
+            assert!(
+                statuses.iter().any(|(text, kind)| {
+                    text.contains("missing-custom-theme")
+                        && *kind == crate::chat::StatusKind::Warning
+                }),
+                "invalid theme warning was overwritten or dropped: {statuses:?}"
+            );
+            drop(session);
+            server.abort();
+        })
+        .await
+        .expect("mock session reload theme warning test completes within ten seconds");
+    }
+
     /// The open `/heartbeats` view paints its next-run column from the clock at paint time, so
     /// the 2s countdown tick repaints it.
     #[tokio::test]
@@ -1430,6 +1511,95 @@ mod backfill_tests {
         })
         .await
         .expect("mock session open and re-attach complete within ten seconds");
+    }
+
+    /// The stopped session's shell as the daemon still lists it while its teardown runs.
+    fn teardown_shell() -> Value {
+        json!({"activities": [{"id": "a", "command": "sleep 600", "status": "running"}]})
+    }
+
+    fn close_active_session(session: &mut SessionUi, view: &mut AgentView) {
+        session.apply_client_event(
+            crate::daemon_client::DaemonClientEvent::SessionClosed {
+                active_session_id: session.active_session_id.clone(),
+                reason: "killed".to_string(),
+            },
+            view,
+        );
+    }
+
+    /// A closed session has no live shells: neither a list issued before the close nor the next
+    /// poll's list repopulates the dock, even while the daemon still lists the shell.
+    #[tokio::test]
+    async fn a_closed_session_renders_zero_shells() {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let dir = tempfile::tempdir().unwrap();
+            let socket = dir.path().join("closed.sock");
+            let (mut session, server) = mock_session_with_capabilities(
+                &socket,
+                mpsc::unbounded_channel().0,
+                &["kernel_bash_activity"],
+            )
+            .await;
+            let mut view = AgentView::new(crate::theme::Theme::builtin(
+                "prime",
+                crate::theme::ColorMode::TrueColor,
+            ));
+            session.bash_activities = teardown_shell();
+            session.spawn_bash_activity_refresh();
+            let in_flight = session.bash_list_epoch;
+            close_active_session(&mut session, &mut view);
+            session.spawn_bash_activity_refresh();
+            for epoch in [in_flight, session.bash_list_epoch] {
+                session.apply_bash_activity(
+                    crate::session_ui::bash::BashActivityUpdate::List {
+                        session: session.active_session_id.clone(),
+                        epoch,
+                        data: teardown_shell(),
+                    },
+                    &mut view,
+                );
+                assert_eq!(session.activity_dock_state().shells, Vec::<String>::new());
+            }
+            drop(session);
+            server.abort();
+        })
+        .await
+        .expect("mock session open and close complete within ten seconds");
+    }
+
+    /// An attach after a close lists the attached session's shells again.
+    #[tokio::test]
+    async fn an_attach_after_a_close_renders_its_shells() {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let dir = tempfile::tempdir().unwrap();
+            let socket = dir.path().join("reopen.sock");
+            let (mut session, server) = mock_session_with_capabilities(
+                &socket,
+                mpsc::unbounded_channel().0,
+                &["kernel_bash_activity"],
+            )
+            .await;
+            let mut view = AgentView::new(crate::theme::Theme::builtin(
+                "prime",
+                crate::theme::ColorMode::TrueColor,
+            ));
+            close_active_session(&mut session, &mut view);
+            session.attach_session("s1", DockFold::Held).await.unwrap();
+            session.apply_bash_activity(
+                crate::session_ui::bash::BashActivityUpdate::List {
+                    session: session.active_session_id.clone(),
+                    epoch: session.bash_list_epoch,
+                    data: teardown_shell(),
+                },
+                &mut view,
+            );
+            assert_eq!(session.activity_dock_state().shells.len(), 1);
+            drop(session);
+            server.abort();
+        })
+        .await
+        .expect("mock session open, close and re-attach complete within ten seconds");
     }
 
     #[tokio::test]
@@ -1529,5 +1699,49 @@ mod backfill_tests {
         drop(session);
         server.abort();
         }).await.expect("mock session open, warning rebuild complete within ten seconds");
+    }
+
+    #[tokio::test]
+    async fn failed_set_theme_restores_settings_menu_row_and_painted_theme() {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let dir = tempfile::tempdir().unwrap();
+            let socket = dir.path().join("theme-fail.sock");
+            let (mut session, server) = mock_session(&socket, mpsc::unbounded_channel().0).await;
+            session.client_settings = Some(std::sync::Arc::new(
+                crate::client_settings::ThemeStubSettings::new(
+                    Some("dark"),
+                    crate::theme::ThemeLoadContext::default(),
+                )
+                .with_failing_set_theme(),
+            ));
+            let expected_theme =
+                crate::theme::Theme::builtin("dark", crate::theme::ColorMode::TrueColor);
+            let mut view = AgentView::new(expected_theme.clone());
+            session.open_settings_menu(&mut view).await;
+
+            // Simulate the submenu having previewed and set the row to the rejected choice.
+            view.theme = crate::theme::Theme::builtin("light", crate::theme::ColorMode::TrueColor);
+            if let Some(Overlay::Settings(menu)) = &mut view.overlay {
+                menu.set_row_current("theme", "light");
+            }
+            session.theme_preview_active = true;
+
+            session
+                .apply_settings_change("theme", "light", &mut view)
+                .await;
+
+            assert!(!session.theme_preview_active);
+            assert_eq!(view.theme.name, "dark");
+            let row_current = match &view.overlay {
+                Some(Overlay::Settings(menu)) => menu.row_current("theme").map(str::to_string),
+                _ => None,
+            };
+            assert_eq!(row_current.as_deref(), Some("dark"));
+
+            drop(session);
+            server.abort();
+        })
+        .await
+        .expect("failed set_theme test completes within ten seconds");
     }
 }
