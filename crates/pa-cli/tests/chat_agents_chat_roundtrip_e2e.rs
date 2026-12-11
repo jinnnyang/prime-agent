@@ -145,7 +145,6 @@ fn write_faux_script(dir: &Path, replies: &[&str]) -> PathBuf {
 
 fn chat_options(socket: PathBuf, cwd: PathBuf) -> InteractiveOptions {
     InteractiveOptions {
-        models: None,
         socket_path: socket,
         cwd,
         session_dir: None,
@@ -243,6 +242,8 @@ async fn the_roundtrip_reentry_renders_the_same_transcript() {
         cwd: dir.path().to_path_buf(),
         session_dir: Some(session_dir.clone()),
         theme: "prime".to_string(),
+        theme_context: pa_tui::theme::ThemeLoadContext::default(),
+        theme_resolution: None,
         version: "0.0.0".to_string(),
         anchor_session_id: (!first_outcome.session_id.is_empty())
             .then(|| first_outcome.session_id.clone())
@@ -401,6 +402,8 @@ async fn a_post_turn_sojourn_reentry_still_serves_the_held_packs() {
         cwd: dir.path().to_path_buf(),
         session_dir: Some(session_dir.clone()),
         theme: "prime".to_string(),
+        theme_context: pa_tui::theme::ThemeLoadContext::default(),
+        theme_resolution: None,
         version: "0.0.0".to_string(),
         anchor_session_id: (!first_outcome.session_id.is_empty())
             .then(|| first_outcome.session_id.clone())

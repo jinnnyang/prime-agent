@@ -141,6 +141,11 @@ impl Worker {
             .get("parentSessionPath")
             .and_then(Value::as_str)
             .map(str::to_string);
+        let inherited_board_path = payload
+            .get("boardPath")
+            .and_then(Value::as_str)
+            .filter(|path| !path.trim().is_empty())
+            .map(std::path::PathBuf::from);
         // The subagent runtime identity (TS `runtimeMetadata` on the create
         // command): the child id and the parent's live/persisted ids ride
         // the session summaries so the roster can key children
@@ -211,8 +216,8 @@ impl Worker {
         // `is_continuing` reads this arm fact, never an existence check.
         let mut opened_existing_session = false;
         let mut restored_tier: Option<Option<pa_types::ai::ServiceTier>> = None;
-        // The fresh arms defer their creation prefix to after the startup scope
-        // registers, so a fresh `--models` session persists the scoped startup pick.
+        // The fresh arms defer their creation prefix until the create's model
+        // selection settles, so the prefix persists the settled startup pick.
         let mut fresh_prefix = FreshPrefixPlan::None;
         let (settings, trace_consent) = pa_core::agent_traces::ContinuousTraceUpload::load_settings(
             std::path::Path::new(&cwd),
@@ -403,6 +408,16 @@ impl Worker {
         if !store.path.as_os_str().is_empty() {
             self.engine.set_session_file(store.path.clone());
         }
+        // `--no-session` trees share one ephemeral temp-dir board file across
+        // the root and every spawned descendant; an inherited `boardPath` from
+        // a `--no-session` parent takes precedence so descendants stay on the
+        // same board even if a child itself persists a session file.
+        let tree_board_path = inherited_board_path.or_else(|| {
+            store.path.as_os_str().is_empty().then(|| {
+                pa_core::session_engine::swarm_board::ephemeral_swarm_board_path(store.session_id())
+            })
+        });
+        self.engine.set_board_path(tree_board_path);
 
         // The `models` patterns (else settings `enabledModels`) resolve once into
         // the scoped list, AFTER the store open (the saved-model restore's wait
@@ -436,9 +451,9 @@ impl Worker {
             model_patterns.clone(),
             is_continuing,
         );
-        // The fresh arms' deferred creation prefix runs here, against the
-        // registered scope; the continuing arm wrote its own prefix above, so
-        // the scope never changes a continuing file's pinned model and thinking.
+        self.engine.configure_startup(opened_existing_session);
+        // The fresh arms' deferred creation prefix runs here, once the create's
+        // model selection settled; the continuing arm wrote its own prefix above.
         match fresh_prefix {
             FreshPrefixPlan::None => {}
             FreshPrefixPlan::InMemory => {
@@ -484,7 +499,6 @@ impl Worker {
                 entry
             })
             .collect();
-
         if !name_persisted_by_fresh_arm {
             if let Some(name) = name.filter(|n| !n.trim().is_empty()) {
                 if let Err(error) =
@@ -568,8 +582,11 @@ impl Worker {
             }
             core.created = true;
             core.abort_requested = false;
+            core.abort_suspended_queue = false;
             core.turn_cancelled = false;
             core.turn_completed = false;
+            core.last_turn_error = None;
+            core.last_user_refine_error = None;
             // A fresh session starts live: the previous close ends with
             // the new session.
             if let Some(agent_engine) = &self.agent_engine {
@@ -842,10 +859,9 @@ fn create_payload_rlm_depth(payload: &Value) -> Result<(Option<u32>, Option<u32>
 
 /// Creation prefix for a daemon-hosted session file: fresh files record all three changes;
 /// a reopened session records them only when no earlier entry did. Which fresh create
-/// arm still owes its creation prefix (the prefix runs after the startup scope registers).
+/// arm still owes its creation prefix (the prefix runs once the model selection settles).
 enum FreshPrefixPlan {
-    /// Nothing pending: the continuing arm wrote its own prefix before
-    /// the scope.
+    /// Nothing pending: the continuing arm wrote its own prefix.
     None,
     /// The in-memory `noSession` create: the prefix stays in memory, no
     /// rewrite.

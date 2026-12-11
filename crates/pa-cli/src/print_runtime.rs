@@ -15,7 +15,8 @@ use crate::mode::{AppMode, MissingSubsystem, RunOptions};
 use pa_agent::stream::{LlmContext, StreamFn, StreamRequestOptions};
 use pa_core::session_engine::goal_continuation::{ContinuationTrigger, GoalContinuationDecision};
 use pa_core::session_engine::provider_adapter::{
-    json_round_trip, map_thinking_level, stream_once, switchable_stream_fn, ProviderTarget,
+    image_downgrade_hook, json_round_trip, map_thinking_level,
+    stream_once_with_image_downgrade_hook, switchable_stream_fn, ProviderTarget,
 };
 use pa_core::session_engine::session_events::agent_event_json;
 
@@ -262,15 +263,12 @@ pub(crate) fn headless_daemon_create(
     if let Some(model) = &config.model {
         create_config["model"] = serde_json::json!(model);
     }
-    // ACP and A2A keep `--api-key` and `--models` off their resident
-    // creates, whose config is persisted; the run-scoped print session
-    // carries them like the interactive create.
+    // ACP and A2A keep `--api-key` off their resident creates, whose config
+    // is persisted; the run-scoped print session carries it like the
+    // interactive create.
     if !resident {
         if let Some(api_key) = &config.api_key {
             create_config["apiKey"] = serde_json::json!(api_key);
-        }
-        if let Some(models) = &config.models {
-            create_config["models"] = serde_json::json!(models);
         }
     }
     if let Some(thinking) = config.thinking {
@@ -538,7 +536,7 @@ async fn print_mode_main(
     crate::telemetry_notice::print_if_due(&options.config);
     let (session_manager, opened_lease) = select_session_manager_with_lease(options)?;
     *lease = opened_lease;
-    let session_manager = session_manager.unwrap_or_else(|| {
+    let mut session_manager = session_manager.unwrap_or_else(|| {
         pa_core::session::manager::SessionManager::in_memory(&options.config.cwd)
     });
     // The print root's inline-subagent node: the quiescence drive, the
@@ -546,6 +544,9 @@ async fn print_mode_main(
     // script (when scripted) rides the recipe down to every child.
     let faux = faux_script_env()?;
     let root_node = crate::print_rlm::root_node(options, &session_manager, faux.clone());
+    if let Some(board_path) = &root_node.board_path {
+        session_manager.set_ephemeral_board_path(board_path.clone());
+    }
     let headless = build_engine(
         options,
         faux.as_ref(),
@@ -577,6 +578,12 @@ async fn print_mode_main(
     // No inline descendant outlives the print process: kernels get their
     // final snapshot, drivers join, runs abort (every exit path).
     crate::print_rlm::dispose_inline_subagents(&root_node).await;
+    // The root's own kernel leaves the same way (T-0327): the run no
+    // longer waits out a lingering background `bash()` handle, and the
+    // graceful protocol shutdown is what kills its process group — a
+    // bare Drop kill would leak the detached process the model left
+    // behind (the daemonless host sets no orphan journal for the reaper).
+    engine.dispose_kernel().await;
     exit
 }
 
@@ -1039,6 +1046,7 @@ fn route_authoritative_stream_fn(
                 .lock()
                 .expect("armed image target lock")
                 .clone();
+            let used_armed = armed.is_some();
             let target = armed
                 .or_else(|| {
                     provider_target
@@ -1053,8 +1061,36 @@ fn route_authoritative_stream_fn(
                 service_tier,
                 headers,
             } = target;
+            let on_image_downgrade = if used_armed {
+                let armed_slot = std::sync::Arc::clone(&armed_target);
+                let downgrade_provider = model.provider.clone();
+                let downgrade_model_id = model.id.clone();
+                Some(std::sync::Arc::new(move || {
+                    if let Ok(mut slot) = armed_slot.lock() {
+                        if let Some(current) = slot.as_mut() {
+                            if current.model.provider == downgrade_provider
+                                && current.model.id == downgrade_model_id
+                            {
+                                current.model.input.retain(|mode| {
+                                    !matches!(mode, pa_types::ai::ModelInput::Image)
+                                });
+                            }
+                        }
+                    }
+                }) as std::sync::Arc<dyn Fn() + Send + Sync>)
+            } else {
+                Some(image_downgrade_hook(&provider_target, &model))
+            };
             Box::pin(async move {
-                stream_once(&model, api_key, service_tier, headers, context, options)
+                stream_once_with_image_downgrade_hook(
+                    &model,
+                    api_key,
+                    service_tier,
+                    headers,
+                    context,
+                    options,
+                    on_image_downgrade,
+                )
             })
         },
     )
@@ -1347,9 +1383,15 @@ async fn select_model(
             flag_provider.is_none_or(|provider| model.provider.eq_ignore_ascii_case(provider))
         })
         .collect();
-    pa_core::models::find_preferred_default_model(&candidates)
-        .or_else(|| candidates.first())
-        .cloned()
+    let live_models: Vec<Model> = registry
+        .live_prime_inference_models()
+        .into_iter()
+        .filter(|model| {
+            flag_provider.is_none_or(|provider| model.provider.eq_ignore_ascii_case(provider))
+        })
+        .collect();
+    pa_core::models::find_preferred_default_model(&candidates, &live_models)
+        .or_else(|| pa_core::models::first_fallback_model(&candidates))
         .ok_or_else(|| match flag_provider {
             Some(provider) => format!("No available models for provider \"{provider}\". Check models.json and provider authentication."),
             None => "No authenticated models available. Configure a provider or select a model explicitly.".to_string(),
@@ -1645,7 +1687,22 @@ pub(crate) async fn run_prompts_and_emit(
     options: &RunOptions,
     root_node: &std::sync::Arc<crate::print_rlm::InlineSessionNode>,
 ) -> Result<i32, String> {
-    let mut boundary = crate::print_boundary::TurnBoundary::new(options.app_mode == AppMode::Json);
+    let json_mode = options.app_mode == AppMode::Json;
+    // The provider auto-retry wiring every admitted turn runs under — the
+    // daemon engine's shared loop (`run_turn_with_auto_retry`), so a
+    // transient HTTP 429/5xx backs off instead of failing the run — with
+    // the Ctrl-C watcher that keeps an interrupt during a backoff
+    // immediate.
+    let auto_retry = crate::print_auto_retry::PrintAutoRetry::from_settings(
+        &options.config.cwd,
+        &options.config.agent_dir,
+        model,
+        json_mode,
+    );
+    let retry_cancel = std::sync::Arc::new(crate::print_auto_retry::PrintRetryCancel::new());
+    retry_cancel.arm_ctrl_c(engine.session.agent());
+    let mut boundary = crate::print_boundary::TurnBoundary::new(json_mode)
+        .with_auto_retry(auto_retry, retry_cancel);
     let exit = run_prompts(
         engine,
         model,
@@ -1777,21 +1834,37 @@ async fn run_prompts(
         boundary
             .run_pre_turn(engine, model, api_key.clone())
             .await?;
-        engine
-            .session
-            .prompt_with_images(
+        // The prompt runs under the shared auto-retry loop: a transient
+        // provider failure backs off and re-issues the turn instead of
+        // failing the run (the daemon engine's contract, wired into the
+        // daemonless print path).
+        let settled = boundary
+            .auto_retry()
+            .run_turn(
+                engine,
                 prompt,
                 images,
                 pa_core::session_engine::PromptOptions::default(),
+                boundary.retry_cancel(),
             )
             .await
             .map_err(|error| format!("{error:#}"))?;
-        engine.session.agent().wait_for_idle().await;
+        // A cancelled turn (a Ctrl-C that aborted the run or cancelled a
+        // retry backoff) ends the prompt loop: the settled aborted row
+        // answers the run, and the later prompts never start.
+        if settled.stop_reason == pa_agent::types::StopReason::Aborted
+            || boundary.retry_cancel().is_cancelled()
+        {
+            break 'prompts;
+        }
         boundary
             .run_at_settled_turn(engine, model, api_key.clone())
             .await?;
         goal.drive_boundary(engine, boundary, model, api_key.clone())
             .await?;
+        if boundary.retry_cancel().is_cancelled() {
+            break 'prompts;
+        }
         // The autonomous arm runs only when the goal does not own the boundary (the goal arm takes
         // exclusive priority).
         if !engine.goal_owns_continuation_wakeup().await {
@@ -1801,6 +1874,9 @@ async fn run_prompts(
                 .drive_boundary(engine, boundary, model, api_key.clone())
                 .await
                 .map_err(|error| format!("{error:#}"))?;
+            if boundary.retry_cancel().is_cancelled() {
+                break 'prompts;
+            }
         }
     }
     // The rejected prompt wait: print the raw command error to stderr and
@@ -1824,6 +1900,11 @@ async fn run_prompts(
     // the boundary drain runs whatever turns it drained armed — a
     // threshold continuation, a budget steer, more descendants.
     loop {
+        // A Ctrl-C that cancelled a retry backoff stops the deferred work
+        // too: no continuation turn starts after the user asked to stop.
+        if boundary.retry_cancel().is_cancelled() {
+            break;
+        }
         if crate::print_rlm::drive_to_quiescence(
             root_node,
             engine,

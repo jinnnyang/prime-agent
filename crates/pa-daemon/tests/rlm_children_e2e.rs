@@ -497,17 +497,20 @@ async fn rlm_children_spawn_roster_collect_delete_end_to_end() {
 
     // Collect: settled snapshot of the child, and the selector errors.
     let results = children
-        .collect(vec![handle.rlm_child_id.clone()], 5_000)
+        .collect(vec![handle.rlm_child_id.clone()], 5_000, false)
         .await
         .expect("collect");
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].status, "done");
     assert!(results[0].settled);
     assert_eq!(results[0].answer_preview.as_deref(), Some("child answer"));
-    let snapshot = children.collect(vec![], 0).await.expect("collect all");
+    let snapshot = children
+        .collect(vec![], 0, false)
+        .await
+        .expect("collect all");
     assert_eq!(snapshot.len(), 1);
     let missing = children
-        .collect(vec!["ghost".to_string()], 0)
+        .collect(vec!["ghost".to_string()], 0, false)
         .await
         .expect_err("unknown selector");
     assert_eq!(
@@ -566,7 +569,7 @@ async fn rlm_children_spawn_roster_collect_delete_end_to_end() {
     // TS #2388 F4: a just-deleted target resolves immediately to the settled cancelled
     // envelope its delete receipt promised (by child id or name), without the timeout budget.
     let cancelled = children
-        .collect(vec![handle.rlm_child_id.clone()], 0)
+        .collect(vec![handle.rlm_child_id.clone()], 0, false)
         .await
         .expect("collect the deleted child by id");
     assert_eq!(cancelled.len(), 1);
@@ -579,7 +582,7 @@ async fn rlm_children_spawn_roster_collect_delete_end_to_end() {
         Some("Deleted by parent orchestrator")
     );
     let cancelled_by_name = children
-        .collect(vec!["worker-a".to_string()], 0)
+        .collect(vec!["worker-a".to_string()], 0, false)
         .await
         .expect("collect the deleted child by name");
     assert_eq!(cancelled_by_name.len(), 1);
@@ -592,7 +595,7 @@ async fn rlm_children_spawn_roster_collect_delete_end_to_end() {
     );
     // An unknown selector keeps the TS miss.
     let missing = children
-        .collect(vec!["ghost".to_string()], 0)
+        .collect(vec!["ghost".to_string()], 0, false)
         .await
         .expect_err("unknown selector");
     assert_eq!(
@@ -607,7 +610,7 @@ async fn rlm_children_spawn_roster_collect_delete_end_to_end() {
         .expect("respawn under the freed name");
     children.notify_turn_done();
     let live = children
-        .collect(vec!["worker-a".to_string()], 0)
+        .collect(vec!["worker-a".to_string()], 0, false)
         .await
         .expect("collect the live respawn");
     assert_eq!(live.len(), 1);
@@ -615,6 +618,114 @@ async fn rlm_children_spawn_roster_collect_delete_end_to_end() {
     assert_ne!(live[0].rlm_child_id, handle.rlm_child_id);
     // The live respawn answers, never the deleted generation's envelope.
     assert_ne!(live[0].status, "cancelled");
+}
+
+/// A client-owned parent — the ACP `--no-session` shape the hosted harness
+/// launches — is in-memory, so `ParentIdentity.session_file` is the empty
+/// string and no durable parent file exists to anchor a ledger edge. The
+/// spawn must still admit: the child spawns, runs, settles with its answer,
+/// and keeps its display entry, while the ledger records no edge.
+#[tokio::test]
+async fn rlm_spawn_from_a_client_owned_parent_without_a_session_file_runs_the_child() {
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let socket = dir.path().join("daemon.sock");
+    let agent_dir = dir.path().join("agent");
+    std::fs::create_dir_all(&agent_dir).expect("agent dir");
+    let _daemon = spawn_daemon(&socket, &agent_dir);
+    let (mut client, hello) = Client::connect(&socket);
+    assert_eq!(hello["type"], "daemon_hello");
+    let script = write_script(dir.path(), "child answer");
+    let children = children(&socket, &agent_dir, &script, 0);
+    children.set_identity(ParentIdentity {
+        rlm_depth: 0,
+        rlm_max_depth: 2,
+        model: Some("scripted/faux-1".to_string()),
+        cwd: Some(agent_dir.to_string_lossy().to_string()),
+        session_id: Some("parent-session-uuid".to_string()),
+        // The hosted ACP shape: the client owns the parent's lifetime, so
+        // the parent is in-memory and its session file is empty.
+        session_file: Some(String::new()),
+        thinking: None,
+        child_script: Some(script.to_string_lossy().to_string()),
+        refine_child: false,
+    });
+
+    // The spawn admits and the child runs: the roster shows the depth-1
+    // subagent session.
+    let handle = children
+        .spawn(spawn_request("worker-nofile", "ship the lane"))
+        .await
+        .expect("spawn from a client-owned parent");
+    children.notify_turn_done();
+    let roster_summary = wait_until(Duration::from_secs(10), || {
+        client.send_command("l1", &json!({ "type": "list" }));
+        let list = client.read_response("l1");
+        list["data"]["sessions"].as_array().and_then(|sessions| {
+            sessions
+                .iter()
+                .find(|summary| summary["sessionName"] == "worker-nofile")
+                .cloned()
+        })
+    });
+    assert_eq!(roster_summary["runtimeKind"], "subagent");
+    assert_eq!(roster_summary["rlmDepth"], 1);
+
+    // The child settles with its answer and collects as done.
+    let settled = {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            let entries = children.list_subagents().await.expect("list subagents");
+            if let Some(entry) = entries
+                .iter()
+                .find(|entry| entry.answer_preview.as_deref() == Some("child answer"))
+            {
+                break entry.clone();
+            }
+            assert!(
+                Instant::now() < deadline,
+                "child never settled: {entries:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    assert_eq!(settled.rlm_child_id, handle.rlm_child_id);
+    assert_eq!(settled.status, "completed");
+    let collected = children
+        .collect(vec![handle.rlm_child_id.clone()], 5_000, false)
+        .await
+        .expect("collect");
+    assert_eq!(collected.len(), 1);
+    assert_eq!(collected[0].status, "done");
+    assert!(collected[0].settled);
+
+    // The child's display entry still lands (the roster's hydration
+    // metadata survives without a ledger edge).
+    let display: Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            agent_dir
+                .join("session-artifacts")
+                .join("parent-session-uuid")
+                .join(&handle.rlm_child_id)
+                .join("rlm-subagent.json"),
+        )
+        .expect("display file"),
+    )
+    .expect("parse display file");
+    assert_eq!(display["childId"], handle.rlm_child_id);
+    assert_eq!(display["sessionName"], "worker-nofile");
+
+    // The ledger records no spawn edge: a parent with no session file has
+    // no durable topology to append one to.
+    let mut ledger_rows = String::new();
+    if let Ok(entries) = std::fs::read_dir(agent_dir.join("rlm-ledger")) {
+        for entry in entries.filter_map(std::result::Result::ok) {
+            ledger_rows.push_str(&std::fs::read_to_string(entry.path()).unwrap_or_default());
+        }
+    }
+    assert!(
+        !ledger_rows.contains(&handle.rlm_child_id),
+        "no ledger edge for a file-less parent: {ledger_rows}"
+    );
 }
 
 /// A loopback `systemone` endpoint: every POST answers with the fixed
@@ -1213,7 +1324,7 @@ async fn blocking_collect_releases_only_its_selected_task_prompt() {
     let deferred_file = child_session_file(&deferred.session_dir);
 
     let selected_result = children
-        .collect(vec![selected.rlm_child_id.clone()], 10_000)
+        .collect(vec![selected.rlm_child_id.clone()], 10_000, false)
         .await
         .expect("collect selected child");
     assert_eq!(selected_result.len(), 1);
@@ -1234,7 +1345,7 @@ async fn blocking_collect_releases_only_its_selected_task_prompt() {
 
     children.notify_turn_done();
     let deferred_result = children
-        .collect(vec![deferred.rlm_child_id.clone()], 10_000)
+        .collect(vec![deferred.rlm_child_id.clone()], 10_000, false)
         .await
         .expect("collect child released at the turn boundary");
     assert_eq!(deferred_result.len(), 1);
@@ -1249,6 +1360,7 @@ async fn blocking_collect_releases_only_its_selected_task_prompt() {
         .collect(
             vec![selected.rlm_child_id.clone(), deferred.rlm_child_id.clone()],
             1_000,
+            false,
         )
         .await
         .expect("repeat collect does not resend either prompt");

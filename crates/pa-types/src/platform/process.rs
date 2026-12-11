@@ -82,11 +82,12 @@ fn ps_process_start_id(pid: u32) -> Option<String> {
     (written > 0).then(|| format!("ps:{lstart}"))
 }
 
-/// Windows: the process creation time in 100ns ticks since 1601-01-01 UTC
-/// (`GetProcessTimes`), formatted `win:<ticks>` - the same value the TS
-/// product records via PowerShell `StartTime.ToUniversalTime().Ticks`
-/// (TS `getWindowsProcessStartId`); a recycled pid has a different
-/// creation time, so the identity check is exact.
+/// The process's creation time as `win:<FILETIME ticks>`: raw 100ns units
+/// since 1601-01-01, exactly what `GetProcessTimes` reports. The Python
+/// journal (`prime-agent-runtime/src/rlm/bash.py` `_process_start_id`)
+/// writes the same string, so the epochs must stay in lockstep - a .NET
+/// `DateTime.Ticks` count (epoch 0001-01-01, 504,911,232,000,000,000
+/// ticks higher) never compares equal to a live FILETIME reading.
 #[cfg(windows)]
 #[must_use]
 pub fn process_start_id(pid: u32) -> Option<String> {
@@ -378,6 +379,49 @@ pub fn is_process_alive(_pid: u32) -> anyhow::Result<bool> {
     anyhow::bail!("process liveness is not implemented on this platform")
 }
 
+/// Whether a recorded pid still names the process that recorded it, from the
+/// pid's liveness and its start id ([`process_start_id`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordedProcess {
+    /// Dead, or alive under a different start id: the recorded process is gone.
+    Gone,
+    /// Alive with the recorded start id, or alive with none recorded (liveness alone).
+    Live,
+    /// The liveness probe failed, or the pid is alive but its start id cannot be read:
+    /// neither a signal nor a cleanup is safe.
+    Unknown,
+}
+
+impl RecordedProcess {
+    /// Probe `pid` against the start id recorded for it. The start id is read first, so
+    /// a process that exits between the two probes reads as gone, not unknown.
+    #[must_use]
+    pub fn probe(pid: u32, expected_start_id: Option<&str>) -> Self {
+        let current_start_id = process_start_id(pid);
+        Self::from_probes(
+            is_process_alive(pid).ok(),
+            expected_start_id,
+            current_start_id.as_deref(),
+        )
+    }
+
+    /// The decision behind [`Self::probe`]: only death or a start id that was read and
+    /// differs proves the recorded process gone.
+    #[must_use]
+    pub fn from_probes(
+        alive: Option<bool>,
+        expected_start_id: Option<&str>,
+        current_start_id: Option<&str>,
+    ) -> Self {
+        match (alive, expected_start_id, current_start_id) {
+            (Some(false), _, _) => Self::Gone,
+            (Some(true), Some(expected), Some(current)) if expected != current => Self::Gone,
+            (Some(true), None, _) | (Some(true), Some(_), Some(_)) => Self::Live,
+            (Some(true), Some(_), None) | (None, _, _) => Self::Unknown,
+        }
+    }
+}
+
 /// XNU's process record (`struct kinfo_proc`, <sys/sysctl.h>), which the
 /// libc crate does not bind: the leading `kp_proc` (`struct extern_proc`,
 /// <sys/proc.h>) fields the probes read, padded to the full record. 648
@@ -560,6 +604,31 @@ mod windows_tests {
         assert_eq!(process_start_id(u32::MAX), None);
         assert!(!is_process_alive(0).unwrap_or(true));
         assert!(!is_process_alive(u32::MAX).unwrap_or(true));
+    }
+
+    #[test]
+    fn identity_counts_filetime_ticks_since_1601() {
+        // Cross-checks the journal contract with the Python writer: the
+        // ticks must be FILETIME (100ns since 1601-01-01), which sits
+        // 504,911,232,000,000,000 ticks below .NET DateTime.Ticks (epoch
+        // 0001-01-01) - the offset that made a .NET-tick journal string
+        // never match this comparison.
+        let id = process_start_id(std::process::id()).expect("own identity");
+        let ticks: u64 = id
+            .strip_prefix("win:")
+            .expect("win: prefix")
+            .parse()
+            .expect("decimal ticks");
+        let unix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock after 1970");
+        let now_ticks = u64::try_from(unix.as_nanos() / 100 + 116_444_736_000_000_000)
+            .expect("FILETIME ticks fit u64");
+        let hour_of_ticks = 3600 * 10_000_000;
+        assert!(
+            ticks + hour_of_ticks >= now_ticks && ticks <= now_ticks,
+            "creation ticks {ticks} are not FILETIME ticks near now {now_ticks}"
+        );
     }
 }
 
@@ -787,5 +856,31 @@ mod executable_path_tests {
             "the own pid must resolve to the running executable ({resolved:?} vs {current:?})"
         );
         assert_eq!(process_executable_path(0), None);
+    }
+}
+
+#[cfg(test)]
+mod recorded_process_tests {
+    use super::RecordedProcess::{self, Gone, Live, Unknown};
+
+    #[test]
+    fn only_death_or_a_read_mismatch_proves_the_recorded_process_gone() {
+        for (alive, expected, current, verdict) in [
+            (Some(false), None, None, Gone),
+            (Some(false), Some("old"), Some("old"), Gone),
+            (Some(true), Some("old"), Some("new"), Gone),
+            (Some(true), Some("same"), Some("same"), Live),
+            (Some(true), None, Some("current"), Live),
+            (Some(true), None, None, Live),
+            (Some(true), Some("expected"), None, Unknown),
+            (None, Some("old"), Some("new"), Unknown),
+            (None, None, None, Unknown),
+        ] {
+            assert_eq!(
+                RecordedProcess::from_probes(alive, expected, current),
+                verdict,
+                "liveness={alive:?}, expected={expected:?}, current={current:?}"
+            );
+        }
     }
 }

@@ -1,5 +1,5 @@
 //! The worker arms for the daemon commands that flip live session settings:
-//! `cycle_model`, `set_scoped_models`, `cycle_thinking_level`,
+//! `cycle_model`, `cycle_thinking_level`,
 //! `set_service_tier`, `set_transport`, `set_steering_mode`,
 //! `set_follow_up_mode`, `set_auto_compaction`, `set_auto_retry`, and
 //! `abort_retry`; the wire contracts are TS-verbatim.
@@ -235,27 +235,6 @@ impl Worker {
         }
     }
 
-    /// Replacement sessions re-seed the tier like a create: the file's
-    /// `service_tier_change` row, else the settings default, then re-clamp.
-    pub(crate) fn reseed_service_tier_for_replacement(&self) {
-        let (restored, cwd) = {
-            let core = self.core.lock().unwrap();
-            let restored = core.store.as_ref().and_then(|store| {
-                store
-                    .has_service_tier()
-                    .then(|| store.restored_settings().service_tier)
-            });
-            (restored, core.cwd.clone())
-        };
-        let default_tier = pa_core::settings::SettingsManager::create(&cwd, &self.config.agent_dir)
-            .get_default_service_tier();
-        {
-            let mut core = self.core.lock().unwrap();
-            core.service_tier = restored.unwrap_or(Some(default_tier));
-        }
-        self.clamp_service_tier_for_model();
-    }
-
     /// `set_scoped_models { scopedModels }`: store the scoped model list the cycler
     /// and the connection state surface.
     pub(crate) fn handle_set_scoped_models(&self, payload: &Value) -> DaemonResponse {
@@ -303,6 +282,27 @@ impl Worker {
         }
         self.core.lock().unwrap().scoped_models.clone_from(scoped);
         response_success(None, "set_scoped_models", None)
+    }
+
+    /// Replacement sessions re-seed the tier like a create: the file's
+    /// `service_tier_change` row, else the settings default, then re-clamp.
+    pub(crate) fn reseed_service_tier_for_replacement(&self) {
+        let (restored, cwd) = {
+            let core = self.core.lock().unwrap();
+            let restored = core.store.as_ref().and_then(|store| {
+                store
+                    .has_service_tier()
+                    .then(|| store.restored_settings().service_tier)
+            });
+            (restored, core.cwd.clone())
+        };
+        let default_tier = pa_core::settings::SettingsManager::create(&cwd, &self.config.agent_dir)
+            .get_default_service_tier();
+        {
+            let mut core = self.core.lock().unwrap();
+            core.service_tier = restored.unwrap_or(Some(default_tier));
+        }
+        self.clamp_service_tier_for_model();
     }
 
     /// `cycle_thinking_level`: reasoning models cycle their supported levels (the same flow as
@@ -404,8 +404,8 @@ impl Worker {
         response_success(None, "set_service_tier", None)
     }
 
-    /// `set_transport { transport }`: persist the transport setting; the live stream resolves
-    /// transport per request from settings, so the persisted default is the whole switch.
+    /// `set_transport { transport }`: persist the transport setting and hand it to the engine,
+    /// whose live stream applies it from the next request.
     pub(crate) fn handle_set_transport(&self, payload: &Value) -> DaemonResponse {
         if let Err(response) = self.require_created("set_transport") {
             return response;
@@ -428,14 +428,14 @@ impl Worker {
         let setting = match transport {
             Transport::Auto => pa_core::settings::TransportSetting::Auto,
             Transport::Sse => pa_core::settings::TransportSetting::Sse,
-            Transport::Websocket | Transport::WebsocketCached => {
-                pa_core::settings::TransportSetting::WebSocket
-            }
+            Transport::Websocket => pa_core::settings::TransportSetting::WebSocket,
+            Transport::WebsocketCached => pa_core::settings::TransportSetting::WebSocketCached,
         };
         let mut settings = pa_core::settings::SettingsManager::create(&cwd, &self.config.agent_dir);
         if let Err(error) = settings.set_transport(setting) {
             return response_failure(None, "set_transport", &error.to_string(), None);
         }
+        self.engine.configure_transport(setting);
         response_success(None, "set_transport", None)
     }
 
@@ -604,7 +604,6 @@ mod tests {
             json!("one-at-a-time"),
             "the follow-up default keeps the TS one-per-turn behavior"
         );
-        assert_eq!(data["scopedModels"], json!([]));
     }
 
     /// One provider with `count` mock models, all auth-configured.
@@ -966,18 +965,23 @@ mod tests {
             .dispatch("create", &json!({ "noSession": true, "cwd": dir }))
             .await;
         assert!(created.success);
-        let response = worker
-            .dispatch(
-                "set_transport",
-                &json!({ "activeSessionId": "switch-session", "transport": "websocket" }),
-            )
-            .await;
-        assert!(response.success, "failed: {response:?}");
-        let settings = pa_core::settings::SettingsManager::create(&dir, dir.join("agent"));
-        assert!(matches!(
-            settings.get_transport(),
-            pa_core::settings::TransportSetting::WebSocket
-        ));
+        for (wire, expected) in [
+            ("websocket", pa_core::settings::TransportSetting::WebSocket),
+            (
+                "websocket-cached",
+                pa_core::settings::TransportSetting::WebSocketCached,
+            ),
+        ] {
+            let response = worker
+                .dispatch(
+                    "set_transport",
+                    &json!({ "activeSessionId": "switch-session", "transport": wire }),
+                )
+                .await;
+            assert!(response.success, "failed: {response:?}");
+            let settings = pa_core::settings::SettingsManager::create(&dir, dir.join("agent"));
+            assert_eq!(settings.get_transport(), expected);
+        }
         let response = worker
             .dispatch(
                 "set_transport",

@@ -164,7 +164,6 @@ fn session_options(
     restore_dock_focus: bool,
 ) -> InteractiveOptions {
     InteractiveOptions {
-        models: None,
         socket_path: socket.to_path_buf(),
         cwd: PathBuf::from("/tmp"),
         model_catalog: Vec::new(),
@@ -212,6 +211,8 @@ async fn run_scoped_view(
         cwd: PathBuf::from("/tmp"),
         session_dir: Some(session_dir.to_path_buf()),
         theme: "prime".to_string(),
+        theme_context: pa_tui::theme::ThemeLoadContext::default(),
+        theme_resolution: None,
         version: "0.0.0".to_string(),
         anchor_session_id: None,
         scope: Some(scope),

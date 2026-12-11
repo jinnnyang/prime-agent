@@ -12,6 +12,14 @@ pub trait OnboardingSink: Send + Sync {
     /// The completion marker, read fresh: the phase's one-shot gate — the agents-view flow
     /// re-runs the phase per session, so a completed flow never shows anything again.
     fn onboarding_shown(&self) -> bool;
+    /// Whether a trace-sharing choice was ever written: such homes never see the question.
+    fn agent_traces_choice_written(&self) -> bool;
+    /// Persist the trace-sharing answer.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` when persisting the choice to the settings store fails.
+    fn set_agent_traces_enabled(&self, enabled: bool) -> anyhow::Result<()>;
     /// Mark the onboarding flow completed; an aborted flow leaves the flag unset.
     ///
     /// # Errors
@@ -331,6 +339,16 @@ async fn run_onboarding_flow(
         return Ok(false);
     };
 
+    // Only a home with no current model (`current_model.is_none()`) applies the Prime default;
+    // see `SessionUi::apply_prime_inference_default_model`. The picker below words its prompt and
+    // continue row from the same fact.
+    let prime_default = task.current_model.is_none();
+    if prime_default {
+        session.apply_prime_inference_default_model(view).await;
+    }
+
+    // The connect-more-providers picker: the picker stays mounted between logins so several
+    // can connect in one pass, with fresh connected marks after each one.
     // The not-ready loop: welcome picker → provider auth → model picker, until the user completes
     // a flow, picks "Continue without signing in", or presses Esc.
     loop {

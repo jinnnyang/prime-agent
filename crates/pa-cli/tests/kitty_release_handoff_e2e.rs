@@ -77,6 +77,8 @@ fn kitty_child_mode() {
                 cwd: options.cwd.clone(),
                 session_dir: options.session_dir.clone(),
                 theme: options.theme.clone(),
+                theme_context: pa_tui::theme::ThemeLoadContext::default(),
+                theme_resolution: None,
                 version: options.version.clone(),
                 anchor_session_id: anchor,
                 scope: None,
@@ -423,7 +425,6 @@ fn slave_as_stdio(slave: &OwnedFd) -> Stdio {
 
 fn child_options(socket: PathBuf) -> InteractiveOptions {
     InteractiveOptions {
-        models: None,
         socket_path: socket,
         cwd: PathBuf::from("/tmp"),
         session_dir: None,

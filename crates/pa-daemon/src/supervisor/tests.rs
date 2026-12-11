@@ -99,7 +99,7 @@ fn churn_accumulates_and_a_stable_lifetime_resets() {
 /// resetting.
 #[tokio::test(start_paused = true)]
 async fn a_failed_relaunch_accumulates_to_the_give_up_cap() {
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_support::restricted_temp_dir();
     let agent_dir = dir.path().join("agent");
     std::fs::create_dir_all(&agent_dir).unwrap();
     // The relaunch fails deterministically: a file stands where the logs dir would
@@ -159,7 +159,7 @@ async fn a_failed_relaunch_accumulates_to_the_give_up_cap() {
 
 #[tokio::test(start_paused = true)]
 async fn a_stop_during_the_storm_leaves_the_terminal_state_to_the_stop() {
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_support::restricted_temp_dir();
     let agent_dir = dir.path().join("agent");
     std::fs::create_dir_all(&agent_dir).unwrap();
     std::fs::write(agent_dir.join("logs"), "not a directory").unwrap();
@@ -223,7 +223,7 @@ async fn a_stop_during_the_storm_leaves_the_terminal_state_to_the_stop() {
 #[cfg(any(target_os = "linux", target_os = "macos"))] // the kernel-watch arms
 #[tokio::test(start_paused = true)]
 async fn an_adopted_watch_hands_off_at_exit_without_a_timer() {
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_support::restricted_temp_dir();
     let agent_dir = dir.path().join("agent");
     std::fs::create_dir_all(&agent_dir).unwrap();
     // A hand-off the watch misses (the unfixed tree) reaches the crash
@@ -308,7 +308,7 @@ async fn an_adopted_watch_hands_off_at_exit_without_a_timer() {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::test(start_paused = true)]
 async fn a_pid_only_replacement_keeps_the_adopted_predecessor_out_of_crash_recovery() {
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_support::restricted_temp_dir();
     let agent_dir = dir.path().join("agent");
     std::fs::create_dir_all(&agent_dir).unwrap();
     // A missed handoff must not spawn the test executable as a worker.
@@ -391,7 +391,7 @@ fn adopted_watch_resident(dir: &std::path::Path, pid: u32) -> Arc<ResidentWorker
 #[cfg(any(target_os = "linux", target_os = "macos"))] // the kernel-watch arms
 #[tokio::test]
 async fn a_registered_replacement_pid_is_monitored_after_the_predecessor_exits() {
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_support::restricted_temp_dir();
     let agent_dir = dir.path().join("agent");
     std::fs::create_dir_all(&agent_dir).unwrap();
     let supervisor = Arc::new(
@@ -521,7 +521,7 @@ async fn a_registered_replacement_pid_is_monitored_after_the_predecessor_exits()
 #[cfg(any(target_os = "linux", target_os = "macos"))] // the kernel-watch arms
 #[tokio::test]
 async fn a_superseded_watch_leaves_the_failure_count_to_the_new_monitor() {
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_support::restricted_temp_dir();
     let agent_dir = dir.path().join("agent");
     std::fs::create_dir_all(&agent_dir).unwrap();
     let supervisor = Arc::new(
@@ -599,7 +599,7 @@ async fn a_superseded_watch_leaves_the_failure_count_to_the_new_monitor() {
 #[cfg(any(target_os = "linux", target_os = "macos"))] // the kernel-watch arms
 #[tokio::test(start_paused = true)]
 async fn a_superseded_watch_in_backoff_does_not_relaunch_over_the_new_owner() {
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_support::restricted_temp_dir();
     let agent_dir = dir.path().join("agent");
     std::fs::create_dir_all(&agent_dir).unwrap();
     // An unsupervised relaunch would fail deterministically here: a file
@@ -706,7 +706,7 @@ fn abandon_update_resident(dir: &std::path::Path, worker_id: &str) -> Arc<Reside
 /// relaunch is only logged.
 #[tokio::test(start_paused = true)]
 async fn an_abandoned_updates_failed_relaunch_arms_supervision_again() {
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_support::restricted_temp_dir();
     let agent_dir = dir.path().join("agent");
     std::fs::create_dir_all(&agent_dir).unwrap();
     // The abandon's relaunch fails deterministically: a file stands where
@@ -1208,6 +1208,7 @@ fn saved_session_summaries_carry_the_parent_binding() {
 async fn worker_probe_fails_at_the_deadline_and_names_the_worker() {
     let dir = std::env::temp_dir().join(format!("pa-probe-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
+    pa_core::platform::perms::restrict_dir(&dir).unwrap();
     let socket = dir.join("never.sock");
     let expired = tokio::time::Instant::now() - Duration::from_millis(1);
     let error = probe_worker_socket("worker-abc", &socket, expired)
@@ -1224,6 +1225,7 @@ async fn worker_probe_fails_at_the_deadline_and_names_the_worker() {
 async fn worker_probe_accepts_a_live_socket() {
     let dir = Path::new("/tmp").join(format!("pa-probe-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
+    pa_core::platform::perms::restrict_dir(&dir).unwrap();
     let socket = dir.join("live.sock");
     let listener = pa_types::platform::transport::bind_transport(&socket)
         .await
@@ -1338,7 +1340,7 @@ async fn adoption_settles_then_seeds_the_roster_once() {
 
 #[tokio::test]
 async fn a_create_while_shutting_down_is_refused() {
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_support::restricted_temp_dir();
     let options = SupervisorOptions {
         socket_path: dir.path().join("daemon.sock"),
         agent_dir: dir.path().join("agent"),
@@ -1373,7 +1375,7 @@ async fn a_create_while_shutting_down_is_refused() {
 
 #[tokio::test]
 async fn begin_shutdown_sets_the_accept_exit_after_the_stop_pass() {
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_support::restricted_temp_dir();
     let options = SupervisorOptions {
         socket_path: dir.path().join("daemon.sock"),
         agent_dir: dir.path().join("agent"),
@@ -1395,7 +1397,7 @@ async fn begin_shutdown_sets_the_accept_exit_after_the_stop_pass() {
 /// retryable.
 #[tokio::test]
 async fn a_failed_stop_persist_gates_the_kill_stop_belt() {
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_support::restricted_temp_dir();
     let agent_dir = dir.path().join("agent");
     let sessions_dir = agent_dir.join("sessions");
     std::fs::create_dir_all(&sessions_dir).unwrap();
@@ -1462,7 +1464,10 @@ async fn a_failed_stop_persist_gates_the_kill_stop_belt() {
         ("rlmLedgerDelete".to_string(), json!("user")),
         ("rlmChildId".to_string(), json!("child-1")),
     ]);
-    supervisor.finish_plain_kill_stop(&resident, &rest).await;
+    assert!(
+        !supervisor.finish_plain_kill_stop(&resident, &rest).await,
+        "a failed stop_worker returns false so callers know the stop stays retryable"
+    );
 
     // The stop never started: the resident stays owned (retryable)
     // and the live child's artifacts survive the belt.
@@ -1479,7 +1484,7 @@ async fn a_failed_stop_persist_gates_the_kill_stop_belt() {
 /// The durable intent is already on disk, so the stop proceeds instead of aborting.
 #[tokio::test]
 async fn an_existing_tombstone_carries_the_stop_past_its_failed_re_write() {
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_support::restricted_temp_dir();
     let agent_dir = dir.path().join("agent");
     let sessions_dir = agent_dir.join("sessions");
     std::fs::create_dir_all(&sessions_dir).unwrap();
@@ -1551,7 +1556,7 @@ async fn an_existing_tombstone_carries_the_stop_past_its_failed_re_write() {
 #[cfg(unix)] // the signal-drain state machine: unix signal source
 #[tokio::test]
 async fn first_signal_drains_a_settling_turn_and_rejects_new_work() {
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_support::restricted_temp_dir();
     let options = SupervisorOptions {
         socket_path: dir.path().join("daemon.sock"),
         agent_dir: dir.path().join("agent"),
@@ -1698,7 +1703,7 @@ async fn first_signal_drains_a_settling_turn_and_rejects_new_work() {
 /// virtual hour later still succeeds.
 #[tokio::test(start_paused = true)]
 async fn a_prompt_and_wait_route_outlives_the_old_ten_minute_cap() {
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_support::restricted_temp_dir();
     let options = SupervisorOptions {
         socket_path: dir.path().join("daemon.sock"),
         agent_dir: dir.path().join("agent"),
@@ -1788,7 +1793,7 @@ async fn a_prompt_and_wait_route_outlives_the_old_ten_minute_cap() {
 #[cfg(unix)] // the signal-drain state machine: unix signal source
 #[tokio::test]
 async fn a_signal_during_an_in_flight_shutdown_forces() {
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_support::restricted_temp_dir();
     let options = SupervisorOptions {
         socket_path: dir.path().join("daemon.sock"),
         agent_dir: dir.path().join("agent"),
@@ -1805,7 +1810,7 @@ async fn a_signal_during_an_in_flight_shutdown_forces() {
 
     // A client-command shutdown already flipped the gate: a signal
     // racing it forces.
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_support::restricted_temp_dir();
     let options = SupervisorOptions {
         socket_path: dir.path().join("daemon.sock"),
         agent_dir: dir.path().join("agent"),
@@ -1819,7 +1824,7 @@ async fn a_signal_during_an_in_flight_shutdown_forces() {
 
     // An update exit published accept_exit before the gate: the
     // signal forces without flipping the gate.
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_support::restricted_temp_dir();
     let options = SupervisorOptions {
         socket_path: dir.path().join("daemon.sock"),
         agent_dir: dir.path().join("agent"),
@@ -1838,7 +1843,7 @@ async fn a_signal_during_an_in_flight_shutdown_forces() {
     // The update's committed stop window: a signal forces without flipping
     // the gate, so the terminal pass can never tombstone and delete the
     // descriptors the successor must adopt.
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_support::restricted_temp_dir();
     let options = SupervisorOptions {
         socket_path: dir.path().join("daemon.sock"),
         agent_dir: dir.path().join("agent"),
@@ -1872,7 +1877,7 @@ async fn a_signal_during_an_in_flight_shutdown_forces() {
 
 #[tokio::test]
 async fn idle_passivation_requires_the_worker_token() {
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_support::restricted_temp_dir();
     let agent_dir = dir.path().join("agent");
     std::fs::create_dir_all(&agent_dir).unwrap();
     let supervisor = Arc::new(
@@ -1904,7 +1909,7 @@ async fn idle_passivation_refuses_a_client_owned_worker() {
     // unowned root passes this gate; with a route in flight, its ask
     // defers instead of stopping the worker underneath it (the e2e
     // drives the pass side end to end).
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_support::restricted_temp_dir();
     let agent_dir = dir.path().join("agent");
     std::fs::create_dir_all(&agent_dir).unwrap();
     let supervisor = Arc::new(
@@ -1996,7 +2001,7 @@ async fn idle_passivation_refuses_a_client_owned_worker() {
 
 #[tokio::test]
 async fn a_passivated_row_prompt_joins_an_already_hosting_resident() {
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_support::restricted_temp_dir();
     let agent_dir = dir.path().join("agent");
     std::fs::create_dir_all(&agent_dir).unwrap();
     // The child's file lives in the session-artifacts tree: the saved-session catalog
@@ -2093,7 +2098,7 @@ async fn a_passivated_row_prompt_joins_an_already_hosting_resident() {
 
 #[tokio::test]
 async fn a_passivated_row_prompt_with_no_rival_falls_through_the_failed_launch() {
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_support::restricted_temp_dir();
     let agent_dir = dir.path().join("agent");
     std::fs::create_dir_all(&agent_dir).unwrap();
     let artifacts = agent_dir.join("session-artifacts").join("child-2");
@@ -2146,7 +2151,7 @@ async fn a_passivated_row_prompt_with_no_rival_falls_through_the_failed_launch()
 
 #[tokio::test]
 async fn a_ledger_delete_of_a_stopped_child_tombstones_without_a_worker() {
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_support::restricted_temp_dir();
     let agent_dir = dir.path().join("agent");
     let sessions_dir = agent_dir.join("sessions");
     std::fs::create_dir_all(&sessions_dir).unwrap();
@@ -2245,7 +2250,7 @@ async fn a_ledger_delete_of_a_stopped_child_tombstones_without_a_worker() {
 /// lingering unowned row.
 #[tokio::test]
 async fn the_stopped_childs_delete_removes_its_row() {
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_support::restricted_temp_dir();
     let agent_dir = dir.path().join("agent");
     let sessions_dir = agent_dir.join("sessions");
     std::fs::create_dir_all(&sessions_dir).unwrap();
@@ -2406,7 +2411,7 @@ async fn the_stopped_childs_delete_removes_its_row() {
 /// tombstone the unrelated one.
 #[tokio::test]
 async fn a_ledger_delete_never_tombstones_an_unrelated_edge_sharing_the_child_id() {
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_support::restricted_temp_dir();
     let agent_dir = dir.path().canonicalize().unwrap().join("agent");
     let sessions_dir = agent_dir.join("sessions");
     std::fs::create_dir_all(&sessions_dir).unwrap();
@@ -2469,7 +2474,7 @@ async fn a_ledger_delete_never_tombstones_an_unrelated_edge_sharing_the_child_id
 
 #[tokio::test]
 async fn a_ledger_child_wake_joins_an_already_hosting_resident() {
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_support::restricted_temp_dir();
     let agent_dir = dir.path().join("agent");
     std::fs::create_dir_all(&agent_dir).unwrap();
     let artifacts = agent_dir.join("session-artifacts").join("kid-1");
@@ -2583,7 +2588,7 @@ async fn a_ledger_child_wake_joins_an_already_hosting_resident() {
 #[tokio::test]
 async fn the_exit_flush_sends_the_partial_daemon_event_summary() {
     let _env = CleanTelemetryEnv::default();
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_support::restricted_temp_dir();
     let supervisor = Supervisor::new(SupervisorOptions {
         socket_path: dir.path().join("daemon.sock"),
         agent_dir: dir.path().join("agent"),
@@ -2618,7 +2623,7 @@ async fn the_exit_flush_sends_the_partial_daemon_event_summary() {
 #[tokio::test]
 async fn off_window_daemon_events_never_count_into_the_summary() {
     let _env = CleanTelemetryEnv::default();
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::test_support::restricted_temp_dir();
     let agent_dir = dir.path().join("agent");
     let mut settings = pa_core::settings::SettingsManager::create(dir.path(), &agent_dir);
     settings.set_telemetry_enabled(false).unwrap();
@@ -2680,7 +2685,7 @@ proptest! {
             .build()
             .expect("the per-case runtime");
         runtime.block_on(async {
-            let dir = tempfile::TempDir::new().expect("case dir");
+            let dir = crate::test_support::restricted_temp_dir();
             let agent_dir = dir.path().join("agent");
             let sessions_dir = agent_dir.join("sessions");
             std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
@@ -2785,6 +2790,110 @@ async fn a_restarted_supervisors_registration_seeds_the_roster_family() {
     assert_eq!(row.summary["runtimeKind"], "subagent");
     assert_eq!(row.worker_id, None, "the seeded row, never a worker's");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn supervisor_catalog_skip_warning_writes_to_daemon_log_once_per_fresh_fetch() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let compiled = pa_models::transports::compiled_models();
+    let anthropic = compiled
+        .iter()
+        .find(|m| m.provider == "anthropic")
+        .expect("compiled anthropic");
+    let body = serde_json::to_string(&serde_json::json!({
+        "schemaVersion": 1,
+        "models": [
+            {
+                "id": "good-sup-model",
+                "name": "good-sup-model",
+                "api": anthropic.api,
+                "provider": anthropic.provider,
+                "baseUrl": anthropic.base_url,
+                "reasoning": false,
+                "input": ["text"],
+                "cost": {"input": 1, "output": 2, "cacheRead": 0, "cacheWrite": 0},
+                "contextWindow": 128_000,
+                "maxTokens": 4_096,
+            },
+            {
+                "id": "bad-sup-neg-cost",
+                "name": "bad-sup-neg-cost",
+                "api": anthropic.api,
+                "provider": anthropic.provider,
+                "baseUrl": anthropic.base_url,
+                "reasoning": false,
+                "input": ["text"],
+                "cost": {"input": -1, "output": 2, "cacheRead": 0, "cacheWrite": 0},
+                "contextWindow": 128_000,
+                "maxTokens": 4_096,
+            }
+        ]
+    }))
+    .unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let ok_resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nETag: \"sup-v1\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        let not_mod_resp = "HTTP/1.1 304 Not Modified\r\nETag: \"sup-v1\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string();
+        for response in [ok_resp, not_mod_resp] {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf).await;
+            stream.write_all(response.as_bytes()).await.unwrap();
+            stream.shutdown().await.unwrap();
+        }
+    });
+
+    let dir = crate::test_support::restricted_temp_dir();
+    let agent_dir = dir.path().join("agent");
+    let socket_path = dir.path().join("daemon.sock");
+    let catalog_url = format!("http://{addr}/catalog");
+    let catalog = Arc::new(pa_models::ModelCatalog::with_urls(
+        Some(agent_dir.join("models")),
+        Some(dir.path().to_path_buf()),
+        &catalog_url,
+        "http://catalog.test/api/v1",
+    ));
+    pa_core::models::install_catalog(&agent_dir.join("models.json"), Arc::clone(&catalog));
+
+    let supervisor = Supervisor::new(SupervisorOptions {
+        socket_path: socket_path.clone(),
+        agent_dir: agent_dir.clone(),
+    })
+    .expect("supervisor");
+    supervisor.wire_catalog_warning_sink();
+
+    let fresh = catalog.refresh(true).await.expect("fresh 200");
+    assert_eq!(fresh.len(), 1);
+    let not_mod = catalog.refresh(true).await.expect("304 keeps snapshot");
+    assert_eq!(not_mod.len(), 1);
+    server.await.unwrap();
+
+    let log_path = crate::paths::daemon_log_path(&socket_path, &agent_dir);
+    let log_text = std::fs::read_to_string(&log_path).expect("daemon log written");
+    let matching: Vec<&str> = log_text
+        .lines()
+        .filter(|line| line.contains("pa-models: catalog refresh skipped"))
+        .collect();
+    assert_eq!(
+        matching.len(),
+        1,
+        "expected exactly one skip warning in daemon log: {log_text}"
+    );
+    assert!(
+        matching[0].contains(
+            "pa-models: catalog refresh skipped 1 invalid of 2 entries (kept=1, sample_ids=[\"bad-sup-neg-cost\"])"
+        ),
+        "unexpected daemon log line: {}",
+        matching[0]
+    );
 }
 
 /// A usage ledger over a fresh temp agent dir (the saved-row builders stamp from it).

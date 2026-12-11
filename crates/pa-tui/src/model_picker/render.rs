@@ -50,7 +50,7 @@ pub(super) fn render(
         if let Some(key) = kb
             .first_key("app.model.toggleScope")
             .as_deref()
-            .map(crate::keybindings::format_key_text)
+            .map(format_key_text)
         {
             line.push(theme.fg_span(ThemeColor::Dim, key));
             line.push(muted(" scope (all/scoped)"));

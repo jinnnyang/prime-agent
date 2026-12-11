@@ -170,9 +170,6 @@ pub(crate) struct SessionUi {
     session_dir: Option<PathBuf>,
     script_path: Option<PathBuf>,
     model_selection: ModelSelection,
-    /// The `--models` scope patterns carried into every `create` config: the daemon resolves them
-    /// per create, so a `/new` session keeps the scope.
-    models: Option<Vec<String>>,
     /// The `/model` picker's catalog: a startup snapshot (the bundled
     /// fallback), replaced by the daemon's `get_model_catalog` response.
     model_catalog: Vec<pa_types::ai::Model>,
@@ -190,6 +187,17 @@ pub(crate) struct SessionUi {
     /// The transcript index of the last `note` status row: consecutive
     /// notes rewrite it in place; any later entry invalidates it.
     last_status_index: Option<usize>,
+    /// True once `/settings` committed a theme change or `/reload` applied a
+    /// theme so a delayed startup theme resolution never overwrites the user's
+    /// choice.
+    pub(crate) theme_override_applied: bool,
+    /// True while `/settings` is actively previewing a candidate theme in the
+    /// submenu (cleared on `RestoreTheme`, `Cancel`, or committed `Change`).
+    pub(crate) theme_preview_active: bool,
+    /// Startup custom theme that landed while the user was previewing another
+    /// theme in `/settings`: applied if they cancel/restore without committing,
+    /// discarded if they commit a new theme.
+    pub(crate) pending_startup_theme: Option<crate::theme::LoadedTheme>,
     show_images: bool,
     fullscreen_mouse: bool,
     speed_display_enabled: bool,
@@ -306,6 +314,10 @@ pub(crate) struct SessionUi {
     /// Monotonic id of the latest issued kernel-bash list request; a late response from an older
     /// request must not repaint a newer snapshot.
     bash_list_epoch: u64,
+    /// The daemon closed the attached session (`session_closed`). A closed session has no live
+    /// shells: no kernel-bash list is requested or applied for it, so the dock stays at zero
+    /// shells until the next attach clears the flag.
+    session_closed: bool,
     bash_updates: mpsc::UnboundedSender<BashActivityUpdate>,
     /// The last `factory_activity` graph reply (the `bash_activities`
     /// pattern): the always-on 2s poll keeps it current whether or not
@@ -459,6 +471,7 @@ pub(crate) struct SessionUi {
     pub(crate) copies: Vec<String>,
     pub(crate) pressed_hyperlink: Option<String>,
     pub(crate) left_mouse_dragged: bool,
+    dismissed_selection_on_press: bool,
     /// Links opened by clicks this run (headless runs have no terminal to
     /// hand a browser to; the verifier reads these).
     pub(crate) opened_urls: Vec<String>,
