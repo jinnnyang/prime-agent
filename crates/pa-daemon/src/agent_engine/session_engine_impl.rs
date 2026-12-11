@@ -2,7 +2,6 @@
 //! worker-facing engine contract - model and goal config surfaces, the
 //! turn state machine, and the export/telemetry reads.
 
-use super::config::StartupScope;
 use super::{
     artifact_reference, json, map_thinking_level, AgentSessionEngine, Arc, BranchSummaryOutcome,
     BranchSummaryRequest, BranchSummaryRun, CompactionOutcome, CompactionRequest, CompactionRun,
@@ -630,22 +629,6 @@ impl SessionEngine for AgentSessionEngine {
         if self.current_selection().api_key.is_some() {
             self.bind_selection_api_key();
         }
-    }
-
-    fn configure_startup_scope(
-        &self,
-        scoped_models: Vec<pa_core::models::ScopedModel>,
-        patterns: Vec<String>,
-        is_continuing: bool,
-    ) {
-        *self
-            .startup_scope
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(StartupScope {
-            scoped_models,
-            patterns,
-            is_continuing,
-        });
     }
 
     fn model_identity(&self) -> (Option<String>, Option<String>) {

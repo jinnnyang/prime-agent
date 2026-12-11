@@ -279,14 +279,6 @@ pub trait InteractionTelemetry: Send + Sync {
         &self,
         outcome: &'static str,
     ) -> Pin<Box<dyn Future<Output = ()> + Send + '_>>;
-    /// A scoped-models interaction (`tui scoped models used`): `action` is `cycle_forward` /
-    /// `cycle_backward` or `toggle_scope`; `scoped` reports whether the cycle ran within the
-    /// session's scoped list.
-    fn scoped_models_used(
-        &self,
-        action: &'static str,
-        scoped: bool,
-    ) -> Pin<Box<dyn Future<Output = ()> + Send + '_>>;
     /// An agents-view action ran. Actions include `program_shown`, `renamed`, and
     /// `content_search` (ctrl+g switched the search to message text). Only adoption counts are
     /// recorded.

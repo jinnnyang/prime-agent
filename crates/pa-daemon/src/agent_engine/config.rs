@@ -78,16 +78,6 @@ pub(super) struct RestoredSessionModel {
     pub(super) fallback_message: Option<String>,
 }
 
-/// The create command's `--models` scope inputs: the startup chain picks
-/// the first scoped model (or the saved default when in scope) for a
-/// fresh session; a continuing session keeps its own model.
-#[derive(Clone, Default)]
-pub(super) struct StartupScope {
-    pub(super) scoped_models: Vec<pa_core::models::ScopedModel>,
-    pub(super) patterns: Vec<String>,
-    pub(super) is_continuing: bool,
-}
-
 /// The flagged selection's latest resolution warning and the last one a turn
 /// emitted as a row: a row goes out only for a warning other than the last
 /// emitted one, never per resolve call.

@@ -70,7 +70,7 @@ pub use config::AgentEngineConfig;
 pub(crate) use config::AutonomousAdmission;
 pub(crate) use config::CreateSessionResources;
 pub use config::SupervisorLinkConfig;
-use config::{GoalRuntimeHandles, ModelResolutionWarning, RestoredSessionModel, StartupScope};
+use config::{GoalRuntimeHandles, ModelResolutionWarning, RestoredSessionModel};
 
 mod reload;
 mod session_engine_impl;
@@ -186,9 +186,6 @@ pub struct AgentSessionEngine {
     /// for: a revived session's saved model (or the fallback message); an
     /// explicit flag wins.
     restored_model: std::sync::Mutex<Option<RestoredSessionModel>>,
-    /// The create-time `--models` scope (patterns + resolved entries) plus
-    /// the continuing flag; `None` when create supplied no scope.
-    startup_scope: std::sync::Mutex<Option<StartupScope>>,
     model_resolution_warning: std::sync::Mutex<ModelResolutionWarning>,
     /// Whether the create continued an existing session file: a continuing
     /// session keeps its own model, so the startup chain records no default fallback.
