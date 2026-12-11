@@ -5034,6 +5034,7 @@ fn subscription_options(
         model: Some("claude-test".to_string()),
         api_key: None,
         thinking: None,
+        subagent_effort: None,
     };
     options.provider_auth = Some(pa_tui::provider_auth::ProviderAuthCommandsHandle(
         std::sync::Arc::new(E2ESubscriptionAuth),
