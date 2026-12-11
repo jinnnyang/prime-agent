@@ -17,6 +17,7 @@ use crate::packages::source::{GitSource, SourceScope, UserOrProject};
 #[cfg(unix)]
 use crate::packages::PackageManager;
 use crate::packages::{readme_path, resolve_readme_path};
+#[cfg(unix)]
 use crate::settings::SettingsManager;
 
 /// Minimal npm replacement: bash script with the fixture paths embedded, so
