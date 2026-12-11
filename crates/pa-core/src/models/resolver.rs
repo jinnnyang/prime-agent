@@ -318,115 +318,6 @@ fn fuzzy_exact<'a>(pattern: &str, available_models: &'a [Model]) -> Option<&'a M
         .or_else(|| fuzzy_match_model(pattern, available_models))
 }
 
-/// A resolved model plus an explicit thinking level from the pattern.
-#[derive(Debug, Clone)]
-pub struct ScopedModel {
-    pub model: Model,
-    pub thinking_level: Option<ThinkingLevel>,
-}
-
-/// Glob match (`?*[]` patterns, case-insensitive) against provider/id and id.
-fn glob_matches(pattern: &str, model: &Model) -> bool {
-    let full_id = format!("{}/{}", model.provider, model.id);
-    let matcher = globset::Glob::new(pattern)
-        .ok()
-        .and_then(|glob| glob.compile_matcher().into());
-    match matcher {
-        Some(matcher) => matcher.is_match(&full_id) || matcher.is_match(&model.id),
-        None => false,
-    }
-}
-
-/// Whether the scope would select this reference if it became available.
-/// Only the reference may join the authorized candidates; unrelated models
-/// from the full catalog must not change fuzzy selection.
-#[must_use]
-pub fn scope_patterns_select_reference(
-    patterns: &[String],
-    provider: &str,
-    model_id: &str,
-    available_models: &[Model],
-    all_models: &[Model],
-) -> bool {
-    let mut candidates = available_models.to_vec();
-    if !candidates
-        .iter()
-        .any(|model| model.provider == provider && model.id == model_id)
-    {
-        let Some(reference) = all_models
-            .iter()
-            .find(|model| model.provider == provider && model.id == model_id)
-            .cloned()
-            .or_else(|| build_fallback_model(provider, model_id, all_models))
-        else {
-            return false;
-        };
-        candidates.push(reference);
-    }
-    resolve_model_scope_from_models(patterns, &candidates)
-        .iter()
-        .any(|scoped| scoped.model.provider == provider && scoped.model.id == model_id)
-}
-
-fn pattern_matches<'a>(
-    pattern: &str,
-    available_models: &'a [Model],
-) -> (Vec<&'a Model>, Option<ThinkingLevel>, Option<String>) {
-    if pattern.contains('*') || pattern.contains('?') || pattern.contains('[') {
-        let (glob_pattern, thinking_level) = match pattern.rfind(':') {
-            Some(idx) if is_valid_thinking_level(&pattern[idx + 1..]) => {
-                (&pattern[..idx], parse_thinking_level(&pattern[idx + 1..]))
-            }
-            _ => (pattern, None),
-        };
-        let case_fold = glob_pattern.to_lowercase();
-        let matching = available_models
-            .iter()
-            .filter(|model| glob_matches(&case_fold, model) || glob_matches(glob_pattern, model))
-            .collect();
-        return (matching, thinking_level, None);
-    }
-    let parsed = parse_model_pattern(pattern, available_models, false);
-    (
-        parsed.model.into_iter().collect(),
-        parsed.thinking_level,
-        parsed.warning,
-    )
-}
-
-/// Resolve model patterns to scoped models: exact/fuzzy for plain patterns,
-/// glob expansion for wildcard patterns; `pattern:level` applies a level.
-#[must_use]
-pub fn resolve_model_scope_from_models(
-    patterns: &[String],
-    available_models: &[Model],
-) -> Vec<ScopedModel> {
-    let mut scoped: Vec<ScopedModel> = Vec::new();
-    for pattern in patterns {
-        let (matching, thinking_level, warning) = pattern_matches(pattern, available_models);
-        if let Some(warning) = &warning {
-            eprintln!("Warning: {warning}");
-        }
-        if matching.is_empty() {
-            eprintln!("Warning: No models match pattern \"{pattern}\"");
-            continue;
-        }
-        for model in matching {
-            if !scoped.iter().any(|sm| models_equal(&sm.model, model)) {
-                scoped.push(ScopedModel {
-                    model: model.clone(),
-                    thinking_level,
-                });
-            }
-        }
-    }
-    scoped
-}
-
-fn models_equal(a: &Model, b: &Model) -> bool {
-    a.provider == b.provider && a.id == b.id
-}
-
 #[derive(Debug, Default)]
 pub struct ResolveCliModelResult {
     pub model: Option<Model>,
@@ -745,7 +636,7 @@ pub fn find_startup_model(options: &InitialModelOptions<'_>) -> Option<Model> {
 /// The private-model predicate without a full `Model` value (TS
 /// `isPrivatePrimeInferenceModel({ provider, id })`).
 #[must_use]
-pub(super) fn is_private_prime_inference_reference(provider: &str, model_id: &str) -> bool {
+fn is_private_prime_inference_reference(provider: &str, model_id: &str) -> bool {
     provider == "prime-inference"
         && super::prime_inference::is_private_prime_inference_model_id(model_id)
 }

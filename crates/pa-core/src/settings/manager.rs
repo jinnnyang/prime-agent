@@ -415,13 +415,6 @@ impl SettingsManager {
             .unwrap_or(true)
     }
 
-    /// The settings `enabledModels` list (fork-opt-in model subset); `None`
-    /// when the user never persisted one.
-    #[must_use]
-    pub fn get_enabled_models(&self) -> Option<Vec<String>> {
-        self.global_settings().enabled_models.clone()
-    }
-
     /// Trace uploads require global opt-in. Project and runtime settings can only disable them.
     #[must_use]
     pub fn get_agent_traces_enabled(&self) -> bool {

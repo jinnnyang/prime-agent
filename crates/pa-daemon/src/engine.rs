@@ -314,17 +314,6 @@ pub trait SessionEngine: Send + Sync {
     /// plus whether the session continues an existing file.
     fn configure_startup(&self, _is_continuing: bool) {}
 
-    /// The create command's `--models` scope, plus whether the session
-    /// continues an existing file: fresh sessions start on the first
-    /// scoped model or the saved default; continuing sessions keep their own.
-    fn configure_startup_scope(
-        &self,
-        _scoped_models: Vec<pa_core::models::ScopedModel>,
-        _patterns: Vec<String>,
-        _is_continuing: bool,
-    ) {
-    }
-
     /// Set the session's resolved service-tier preference before the next request.
     fn configure_service_tier(&self, _tier: Option<pa_types::ai::ServiceTier>) {}
 

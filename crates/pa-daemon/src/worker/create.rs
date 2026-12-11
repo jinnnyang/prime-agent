@@ -419,38 +419,6 @@ impl Worker {
         });
         self.engine.set_board_path(tree_board_path);
 
-        // The `models` patterns (else settings `enabledModels`) resolve once into
-        // the scoped list, AFTER the store open (the saved-model restore's wait
-        // already covered the catalog fetch): resolving earlier stores an empty scope.
-        let model_patterns = match payload.get("models").and_then(Value::as_array) {
-            Some(patterns) => patterns
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect::<Vec<String>>(),
-            None => settings.get_enabled_models().unwrap_or_default(),
-        };
-        let is_continuing = opened_existing_session;
-        let scoped_models = if model_patterns.is_empty() {
-            Vec::new()
-        } else {
-            let mut registry = crate::state_getters::worker_model_registry(&self.config.agent_dir);
-            pa_core::models::resolve_model_scope_from_models_with_readiness(
-                &mut registry,
-                &model_patterns,
-                settings
-                    .get_default_provider()
-                    .zip(settings.get_default_model()),
-                is_continuing,
-                pa_core::models::SESSION_MODEL_RESTORE_READINESS_TIMEOUT_MS,
-            )
-            .await
-        };
-        self.engine.configure_startup_scope(
-            scoped_models.clone(),
-            model_patterns.clone(),
-            is_continuing,
-        );
         self.engine.configure_startup(opened_existing_session);
         // The fresh arms' deferred creation prefix runs here, once the create's
         // model selection settled; the continuing arm wrote its own prefix above.
@@ -485,20 +453,6 @@ impl Worker {
                 }
             }
         }
-        // The wire shape `set_scoped_models` stores (the connection state
-        // surface and the cycler's input): `{ model, thinkingLevel? }`.
-        let scoped_entries: Vec<Value> = scoped_models
-            .iter()
-            .map(|scoped| {
-                let mut entry = json!({ "model": scoped.model });
-                // The pattern's `:thinking` suffix; the wire name is the level the
-                // cycler and the state readers parse back.
-                if let Some(level) = scoped.thinking_level {
-                    entry["thinkingLevel"] = json!(level);
-                }
-                entry
-            })
-            .collect();
         if !name_persisted_by_fresh_arm {
             if let Some(name) = name.filter(|n| !n.trim().is_empty()) {
                 if let Err(error) =
@@ -601,7 +555,6 @@ impl Worker {
             // gate rides the lane, so a restored forced batch keeps its
             // one-turn semantics.
             core.forced_all_steering = core.steering.iter().any(|item| item.forced_batch);
-            core.scoped_models.clone_from(&scoped_entries);
             core.retry_abort_requested = false;
             // The session's depth falls back to the opened file's header: a resumed
             // subagent file carries its persisted depth, so the roster never re-nests

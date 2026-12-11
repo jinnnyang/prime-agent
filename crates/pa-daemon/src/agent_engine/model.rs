@@ -3,7 +3,6 @@
 //! session's live-model and thinking-level surfaces, and the request
 //! API-key seam.
 
-use super::config::StartupScope;
 use super::{AgentSessionEngine, EngineModelSelection, Model, RestoredSessionModel, SessionEngine};
 
 impl AgentSessionEngine {
@@ -23,21 +22,6 @@ impl AgentSessionEngine {
             .get_default_provider()
             .zip(settings.get_default_model())
             .map(|(provider, model)| (provider.to_string(), model.to_string()));
-        // The create-time `--models` scope: a fresh session starts on the
-        // first scoped model; a continuing session keeps its own model.
-        let scope = self
-            .startup_scope
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-            .unwrap_or_default();
-        if !scope.is_continuing && !scope.scoped_models.is_empty() {
-            return scope
-                .scoped_models
-                .into_iter()
-                .next()
-                .map(|entry| entry.model);
-        }
         let resolved = pa_core::models::find_startup_model(&pa_core::models::InitialModelOptions {
             cli_provider: None,
             cli_model: None,
@@ -48,28 +32,18 @@ impl AgentSessionEngine {
             live_models: &registry.live_prime_inference_models(),
         });
         if let (Some(model), Some(default)) = (&resolved, &default) {
-            self.record_startup_default_fallback(model, default, &scope);
+            self.record_startup_default_fallback(model, default);
         }
         resolved
     }
 
-    fn record_startup_default_fallback(
-        &self,
-        model: &Model,
-        default: &(String, String),
-        scope: &StartupScope,
-    ) {
+    fn record_startup_default_fallback(&self, model: &Model, default: &(String, String)) {
         let (provider, model_id) = default;
         if self
             .startup_is_continuing
             .load(std::sync::atomic::Ordering::Relaxed)
             || (model.provider == *provider && model.id == *model_id)
         {
-            return;
-        }
-        // An explicit pattern scope decides its own reference; the settings
-        // default fallback record does not apply there.
-        if !scope.patterns.is_empty() {
             return;
         }
         let session_file = self
