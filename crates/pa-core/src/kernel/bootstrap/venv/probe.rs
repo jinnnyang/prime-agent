@@ -6,6 +6,11 @@ use super::{
     DEFAULT_RLM_EXTRA_PACKAGES,
 };
 
+/// Serializes tests that touch the process-global probe memo: one test's
+/// invalidation must not clear another test's verdicts.
+#[cfg(test)]
+pub(crate) static MEMO_STATE_LOCK: Mutex<()> = Mutex::new(());
+
 fn python_imports(python: &str, module_name: &str) -> bool {
     run_quiet(python, &["-c", &format!("import {module_name}")])
 }

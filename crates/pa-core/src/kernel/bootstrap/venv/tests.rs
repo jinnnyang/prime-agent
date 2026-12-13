@@ -88,9 +88,6 @@ fn skill(import_name: &str, path: &str, hash: &str) -> BootstrapPythonSkill {
         pyproject_hash: hash.to_string(),
     }
 }
-/// The probe-memo state is process-global: every test that touches it
-/// serializes so one test's invalidation cannot clear another's verdicts.
-static MEMO_STATE_LOCK: Mutex<()> = Mutex::new(());
 
 /// Collect every `.runtime-probe-memo.json` under `root` (the override
 /// boundary pin: the override path must create none).
