@@ -1,0 +1,1 @@
+- Hidden metadata-only saved sessions from the saved-session list when they have no name, no messages, no live persistent shell, and no stored factory spec. The files stay on disk, and an explicit `--resume` path still opens them.
