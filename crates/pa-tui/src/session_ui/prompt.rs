@@ -95,6 +95,7 @@ impl SessionUi {
     /// Read the clipboard image and register it behind a new editor marker.
     pub(super) async fn handle_clipboard_image_paste(&mut self, view: &mut AgentView) {
         let Some(attachment) = crate::clipboard_image::read_clipboard_image().await else {
+            self.note("Clipboard does not contain a supported image.", view);
             return;
         };
         let marker_id = self.next_image_marker_id;
