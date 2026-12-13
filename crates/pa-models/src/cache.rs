@@ -102,10 +102,30 @@ impl<T> InFlight<T> {
 struct CacheState<T> {
     scope: Option<String>,
     snapshot: Option<Snapshot<T>>,
+    /// The disk file's identity at the last successful read/write. A change
+    /// means another process refreshed the catalog; `None` forces a read.
+    disk_stamp: Option<DiskStamp>,
     pending: Option<Arc<InFlight<T>>>,
     last_attempt: Option<u64>,
     generation: u64,
     snapshot_generation: u64,
+}
+
+/// A cheap disk identity: mtime plus length. The cache file is written
+/// atomically, so a changed stamp means a complete replacement, never a
+/// half-written file.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct DiskStamp {
+    modified: Option<SystemTime>,
+    len: u64,
+}
+
+fn disk_stamp(path: &Path) -> Option<DiskStamp> {
+    let metadata = std::fs::metadata(path).ok()?;
+    Some(DiskStamp {
+        modified: metadata.modified().ok(),
+        len: metadata.len(),
+    })
 }
 
 /// Options for [`CatalogCache::refresh`].
@@ -167,6 +187,7 @@ impl<T: Clone + Send + Sync + 'static> CatalogCache<T> {
             state: Mutex::new(CacheState {
                 scope: None,
                 snapshot: None,
+                disk_stamp: None,
                 pending: None,
                 last_attempt: None,
                 generation: 0,
@@ -192,27 +213,68 @@ impl<T: Clone + Send + Sync + 'static> CatalogCache<T> {
     /// Panics if the cache mutex is poisoned.
     pub fn get(&self, scope: &str) -> Option<T> {
         let mut state = self.state.lock().unwrap();
+        let path = self.cache_path.clone();
         if state.scope.as_deref() == Some(scope) {
-            return state
-                .snapshot
-                .as_ref()
-                .map(|snapshot| snapshot.models.clone());
-        }
-        state.scope = Some(scope.to_string());
-        state.generation += 1;
-        state.snapshot_generation += 1;
-        state.pending = None;
-        state.snapshot = None;
-        state.last_attempt = None;
-        let path = self.cache_path.clone()?;
-        match self.read_snapshot(&path, scope) {
-            Ok(snapshot) => {
-                let models = snapshot.models.clone();
-                state.snapshot = Some(snapshot);
-                Some(models)
+            let Some(path) = path else {
+                return state
+                    .snapshot
+                    .as_ref()
+                    .map(|snapshot| snapshot.models.clone());
+            };
+            let stamp = disk_stamp(&path);
+            // A missing file is also a miss while the snapshot is still
+            // empty: a failed first read must not pin the bundled fallback
+            // for the process lifetime.
+            if state.snapshot.is_some() && stamp == state.disk_stamp {
+                return state
+                    .snapshot
+                    .as_ref()
+                    .map(|snapshot| snapshot.models.clone());
             }
-            // Invalid or missing disk state falls back to the bundled catalog.
-            Err(_) => None,
+            if state.snapshot.is_none() && stamp.is_none() {
+                return None;
+            }
+            match self.read_snapshot(&path, scope) {
+                Ok(snapshot) => {
+                    let replace = state
+                        .snapshot
+                        .as_ref()
+                        .is_none_or(|current| snapshot.fetched_at >= current.fetched_at);
+                    if replace {
+                        state.snapshot = Some(snapshot);
+                    }
+                    state.disk_stamp = stamp;
+                    state
+                        .snapshot
+                        .as_ref()
+                        .map(|snapshot| snapshot.models.clone())
+                }
+                // Keep the last-good view; leave the stamp untouched so the
+                // next call retries the read.
+                Err(_) => state
+                    .snapshot
+                    .as_ref()
+                    .map(|snapshot| snapshot.models.clone()),
+            }
+        } else {
+            state.scope = Some(scope.to_string());
+            state.generation += 1;
+            state.snapshot_generation += 1;
+            state.pending = None;
+            state.snapshot = None;
+            state.disk_stamp = None;
+            state.last_attempt = None;
+            let path = path?;
+            match self.read_snapshot(&path, scope) {
+                Ok(snapshot) => {
+                    let models = snapshot.models.clone();
+                    state.snapshot = Some(snapshot);
+                    state.disk_stamp = disk_stamp(&path);
+                    Some(models)
+                }
+                // Invalid or missing disk state falls back to the bundled catalog.
+                Err(_) => None,
+            }
         }
     }
 
@@ -276,6 +338,7 @@ impl<T: Clone + Send + Sync + 'static> CatalogCache<T> {
         }
         let had_snapshot = state.snapshot.take().is_some();
         state.snapshot_generation += 1;
+        state.disk_stamp = None;
         if let Some(path) = &self.cache_path {
             if let Err(error) = std::fs::remove_file(path) {
                 // Read-only cache directories do not prevent model discovery.
@@ -504,6 +567,12 @@ impl<T: Clone + Send + Sync + 'static> CatalogCache<T> {
             if let Err(error) = write_atomic(path, &bytes) {
                 // Keep the validated in-memory snapshot if persistence fails.
                 tracing::debug!(path = %path.display(), %error, "catalog cache write failed");
+                return;
+            }
+            let stamp = disk_stamp(path);
+            let mut state = self.state.lock().unwrap();
+            if state.scope.as_deref() == Some(snapshot.scope.as_str()) {
+                state.disk_stamp = stamp;
             }
         }
     }
@@ -747,5 +816,50 @@ mod tests {
                 ParseOrigin::Disk,
             ]
         );
+    }
+
+    /// A worker memoizes the disk snapshot on its first `get`; another
+    /// process refreshing the file must become visible without a restart. A
+    /// failed first read must also not pin the fallback forever.
+    #[test]
+    fn get_reloads_an_external_snapshot_and_retries_a_failed_first_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("catalog.json");
+        let url = "https://example.test/catalog";
+        let parse: OriginCatalogParse<Vec<u64>> = Arc::new(|payload, _scope, _origin| {
+            let items = payload
+                .get("items")
+                .and_then(serde_json::Value::as_array)
+                .ok_or_else(|| "missing items".to_string())?;
+            Ok(items.iter().filter_map(serde_json::Value::as_u64).collect())
+        });
+        let cache = CatalogCache::with_origin_parse(
+            url,
+            Some(path.clone()),
+            Arc::new(CatalogFetcher::new()),
+            parse,
+        );
+
+        assert_eq!(cache.get(PUBLIC_SCOPE), None, "no file yet");
+        write_snapshot(&path, url, 100, &[1]);
+        assert_eq!(cache.get(PUBLIC_SCOPE), Some(vec![1]), "retry the read");
+
+        write_snapshot(&path, url, 200, &[1, 2]);
+        assert_eq!(
+            cache.get(PUBLIC_SCOPE),
+            Some(vec![1, 2]),
+            "an external refresh is visible without a new process"
+        );
+    }
+
+    fn write_snapshot(path: &Path, url: &str, fetched_at: u64, items: &[u64]) {
+        let file = SnapshotFile {
+            url: url.to_string(),
+            scope: PUBLIC_SCOPE.to_string(),
+            fetched_at,
+            etag: None,
+            payload: serde_json::json!({ "items": items }),
+        };
+        write_atomic(path, &serde_json::to_vec(&file).unwrap()).unwrap();
     }
 }
