@@ -1,0 +1,1 @@
+- Fixed running sessions serving a stale model catalog after another process refreshed the on-disk snapshot.
