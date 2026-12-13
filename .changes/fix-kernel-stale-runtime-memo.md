@@ -1,0 +1,1 @@
+- Fixed a failed kernel start leaving a stale runtime-ready verdict, so a damaged base Python interpreter never rebuilt.
