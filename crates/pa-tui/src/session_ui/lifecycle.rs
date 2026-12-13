@@ -1568,6 +1568,44 @@ mod backfill_tests {
         .expect("mock session open and close complete within ten seconds");
     }
 
+    /// Closing a session ends its run like any other boundary: bash cards held
+    /// above the indicator settle into the transcript instead of vanishing
+    /// with the cleared busy state.
+    #[tokio::test]
+    async fn closing_a_session_flushes_held_bash_cards() {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let dir = tempfile::tempdir().unwrap();
+            let socket = dir.path().join("held-bash.sock");
+            let (mut session, server) = mock_session(&socket, mpsc::unbounded_channel().0).await;
+            let mut view = AgentView::new(crate::theme::Theme::builtin(
+                "prime",
+                crate::theme::ColorMode::TrueColor,
+            ));
+            view.pending_bash.push(crate::bash_card::BashExecutionCard::new_running(
+                "held-1",
+                "echo held",
+                false,
+            ));
+            close_active_session(&mut session, &mut view);
+            assert!(
+                view.pending_bash.is_empty(),
+                "the close must take the held cards"
+            );
+            assert_eq!(
+                view.chat
+                    .iter()
+                    .filter(|entry| matches!(entry, ChatEntry::BashExecution(card) if card.id == "held-1"))
+                    .count(),
+                1,
+                "the held card reaches the transcript exactly once"
+            );
+            drop(session);
+            server.abort();
+        })
+        .await
+        .expect("mock session open and close complete within ten seconds");
+    }
+
     /// An attach after a close lists the attached session's shells again.
     #[tokio::test]
     async fn an_attach_after_a_close_renders_its_shells() {

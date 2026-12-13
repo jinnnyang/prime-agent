@@ -1,0 +1,1 @@
+- Fixed held bash cards disappearing when the TUI session closed: the close now ends the run through the normal boundary, so the cards settle into the transcript.

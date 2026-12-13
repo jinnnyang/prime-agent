@@ -272,10 +272,13 @@ impl SessionUi {
                 reason,
             } => {
                 if active_session_id == self.active_session_id {
-                    self.turn_active = false;
+                    // The close ends the run like any other boundary: held
+                    // bash cards settle into the transcript and open tool
+                    // cards get their terminal note. The session cannot run
+                    // again, so no later `turn_end` will flush them.
+                    self.end_run(view);
                     self.run_open = false;
                     self.outcome_after_compaction = None;
-                    view.working = None;
                     view.retry = None;
                     view.compaction = None;
                     // The closed session cannot run again: its remembered
