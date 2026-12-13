@@ -1,0 +1,1 @@
+- Fixed image paste on native Windows and made an unsupported clipboard image report a status note instead of doing nothing.
