@@ -2848,10 +2848,7 @@ fn kernel_python() -> Option<std::path::PathBuf> {
         );
         return Some(explicit);
     }
-    let candidate = std::path::PathBuf::from(std::env::var("HOME").map_or_else(
-        |_| "/home/ubuntu/.prime/agent/kernel-venv/bin/python".to_string(),
-        |home| format!("{home}/.prime/agent/kernel-venv/bin/python"),
-    ));
+    let candidate = default_kernel_python();
     if candidate.exists() {
         return Some(candidate);
     }
@@ -2860,6 +2857,13 @@ fn kernel_python() -> Option<std::path::PathBuf> {
         candidate.display()
     );
     None
+}
+
+/// The bootstrap venv's interpreter for this platform. The product helper owns
+/// the layout (`bin/python` on unix, `Scripts/python.exe` on Windows) and honors
+/// `PRIME_AGENT_KERNEL_VENV`, so the test finds the same venv the daemon writes.
+fn default_kernel_python() -> std::path::PathBuf {
+    pa_core::kernel::bootstrap::kernel_venv_python(&pa_core::kernel::bootstrap::kernel_venv_dir())
 }
 
 /// The namespaced prime-agent payload of one session/update frame.
@@ -4537,4 +4541,21 @@ fn acp_session_rename_extension_updates_daemon_session_name() {
         "daemon session reflects renamed title: {sessions:?}"
     );
     drop(client);
+}
+
+#[test]
+fn default_kernel_python_matches_the_bootstrap_venv_layout() {
+    let python = default_kernel_python();
+    #[cfg(windows)]
+    assert!(
+        python.ends_with(std::path::Path::new("Scripts").join("python.exe")),
+        "{}",
+        python.display()
+    );
+    #[cfg(not(windows))]
+    assert!(
+        python.ends_with(std::path::Path::new("bin").join("python")),
+        "{}",
+        python.display()
+    );
 }
