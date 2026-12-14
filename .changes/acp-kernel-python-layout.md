@@ -1,0 +1,1 @@
+- Fixed the ACP e2e default kernel interpreter lookup on Windows: it now resolves the bootstrap venv through the product layout helper (`Scripts/python.exe` on Windows, `bin/python` elsewhere) instead of hardcoding the POSIX path.
