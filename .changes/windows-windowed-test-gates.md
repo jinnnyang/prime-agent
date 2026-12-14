@@ -1,0 +1,1 @@
+- Gated unix-only windowed-store tests on Windows: the daemon window tests, the page-walk window reference, the session-stats boundary test, and the worker windowed-attach hydration test. `open_windowed` falls back to the full reader on non-unix by design, so those tests cannot pass there.
