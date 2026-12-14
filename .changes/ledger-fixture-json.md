@@ -1,0 +1,1 @@
+- Built RLM ledger test fixtures with `serde_json::json!` instead of raw string interpolation, so Windows backslash paths are valid JSON on the test box.
