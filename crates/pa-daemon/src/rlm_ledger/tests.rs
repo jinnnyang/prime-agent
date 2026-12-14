@@ -755,17 +755,19 @@ fn unknown_op_records_are_skipped_forward_compatible() {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     let parent = dir.join("p.jsonl");
     fs::write(&parent, "{}").unwrap();
-    fs::write(
-        &path,
-        format!(
-            "{{\"v\":1,\"op\":\"meta\",\"at\":\"t\",\"sessionsDir\":\"x\"}}\n\
-             {{\"v\":1,\"op\":\"future\",\"at\":\"t\"}}\n\
-             {{\"v\":1,\"op\":\"spawn\",\"at\":\"t\",\"childId\":\"sub-1\",\"parent\":\"{}\",\"child\":\"{}\",\"depth\":1,\"name\":\"w\"}}\n",
-            parent.to_string_lossy(),
-            parent.to_string_lossy().replace("p.jsonl", "c.jsonl"),
-        ),
-    )
-    .unwrap();
+    let meta = json!({"v": 1, "op": "meta", "at": "t", "sessionsDir": "x"});
+    let future = json!({"v": 1, "op": "future", "at": "t"});
+    let spawn = json!({
+        "v": 1,
+        "op": "spawn",
+        "at": "t",
+        "childId": "sub-1",
+        "parent": parent.to_string_lossy(),
+        "child": parent.with_file_name("c.jsonl").to_string_lossy(),
+        "depth": 1,
+        "name": "w",
+    });
+    fs::write(&path, format!("{meta}\n{future}\n{spawn}\n")).unwrap();
     let edges = ledger.edges(false).unwrap();
     assert_eq!(edges.len(), 1);
     assert_eq!(edges[0].child_id, "sub-1");
@@ -786,14 +788,16 @@ fn seeds_from_legacy_registries_once_and_atomically() {
     .unwrap();
     let child = dir.join("child.jsonl");
     fs::write(&child, "{}").unwrap();
-    fs::write(
-        artifacts.join("rlm-subagents.jsonl"),
-        format!(
-            "{{\"type\":\"rlm_subagent\",\"childId\":\"sub-9\",\"sessionName\":\"w\",\"sessionFile\":\"{}\",\"rlmDepth\":1,\"status\":\"completed\",\"createdAt\":1}}\n",
-            child.to_string_lossy()
-        ),
-    )
-    .unwrap();
+    let legacy = json!({
+        "type": "rlm_subagent",
+        "childId": "sub-9",
+        "sessionName": "w",
+        "sessionFile": child.to_string_lossy(),
+        "rlmDepth": 1,
+        "status": "completed",
+        "createdAt": 1,
+    });
+    fs::write(artifacts.join("rlm-subagents.jsonl"), format!("{legacy}\n")).unwrap();
     let ledger = ledger_for(&dir);
     let edges = ledger.edges(false).unwrap();
     assert_eq!(edges.len(), 1);
