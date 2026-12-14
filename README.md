@@ -50,6 +50,9 @@ Major changes on this branch, beyond upstream's own work:
 - **Pre-curated catalog** served from the fork-owned snapshot source; no client-side model filters (see `docs/upstream-sync-sop.md`, "Removed fork features").
 - **Diagnostics quality**: the missing-`uv` error names every searched location and separates the not-found verdict from install guidance; clipboard payloads are stripped of BOM and edge zero-width characters before they reach the terminal.
 - **Durability policy**: harness-state persist failures are logged instead of silently dropped (`persist_entry_logged` instead of `let _ =`), and dropped refinement writes leave a log line.
+- **Windows parity**: native clipboard reads, BOM-free clipboard writes, ACP stdio handling, bootstrap interpreter lookup, and Windows-aware test gates are maintained alongside the Unix lanes.
+- **Kernel bootstrap robustness**: the kernel venv rebuilds into a versioned store, `uv` lookup names every searched location, and project-boundary resolution handles missing or vanished projects.
+- **Independent release line**: stable and nightly installers, release assets, and update metadata are served from this fork's GitHub releases.
 - **Docs discipline**: an upstream-sync runbook ([docs/upstream-sync-sop.md](docs/upstream-sync-sop.md)) pins the sync procedure, the conflict-resolution rules, and the removed-feature list.
 - **Branding**: user-visible surfaces say Prime Agent; wire-protocol identifiers stay compatible (see [AGENTS.md](AGENTS.md)).
 
@@ -58,16 +61,16 @@ Major changes on this branch, beyond upstream's own work:
 Install the latest stable version with the one-command installer:
 
 ```bash
-curl -fsSL https://app.primeintellect.ai/prime-agent/install.sh | sh
+curl -fsSL https://github.com/jinnnyang/prime-agent/releases/latest/download/install.sh | sh
 ```
 
 On Windows, install from PowerShell:
 
 ```powershell
-irm https://app.primeintellect.ai/prime-agent/install.ps1 | iex
+irm https://github.com/jinnnyang/prime-agent/releases/latest/download/install.ps1 | iex
 ```
 
-The Windows installer downloads the latest stable Windows x64 build and verifies its checksum before installation.
+The installers download this fork's latest stable build and verify its checksum before installation. Existing installs update with `prime-agent update`; nightly builds use `prime-agent update --nightly`.
 
 ## Why Prime Agent
 
