@@ -270,7 +270,9 @@ impl SessionFile {
         Ok(file)
     }
 
-    #[cfg(test)]
+    // Test-only hydration of a windowed store. The window itself is unix-only,
+    // so the helper has no caller on Windows.
+    #[cfg(all(test, unix))]
     pub(super) fn ensure_full_history(&mut self) -> Result<()> {
         if self.window.is_some() {
             let full = Self::open(&self.path)?;

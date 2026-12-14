@@ -105,6 +105,9 @@ fn mixed_store() -> SessionFile {
 }
 
 /// A compacted file reopened through the window, with rows appended after it.
+/// Unix-only: `open_windowed` falls back to the full reader elsewhere, so the
+/// fixture's window assertion cannot hold on Windows.
+#[cfg(unix)]
 fn windowed_store(dir: &std::path::Path) -> SessionFile {
     let path = dir.join("windowed.jsonl");
     let mut store = SessionFile::create("/tmp", None, 0);
@@ -308,8 +311,12 @@ fn assert_matches_reference(store: &SessionFile) {
 #[test]
 fn pages_match_the_full_branch_reference() {
     assert_matches_reference(&mixed_store());
-    let dir = tempfile::tempdir().unwrap();
-    assert_matches_reference(&windowed_store(dir.path()));
+    // The windowed reference is unix-only (`open_windowed` falls back elsewhere).
+    #[cfg(unix)]
+    {
+        let dir = tempfile::tempdir().unwrap();
+        assert_matches_reference(&windowed_store(dir.path()));
+    }
 }
 
 /// The one rule change: tool calls pair only inside the slice around the cut, so a call
@@ -580,6 +587,7 @@ fn the_in_flight_assistant_row_is_left_out() {
 /// A windowed store counts its unloaded prefix: totals and indexes match the hydrated
 /// store, a slice inside the window reads without the prefix, and a slice reaching
 /// into it asks for hydration. Hydration carries the counts over unchanged.
+#[cfg(unix)]
 #[test]
 fn a_windowed_store_counts_its_prefix_and_reads_its_window() {
     let dir = tempfile::tempdir().unwrap();
