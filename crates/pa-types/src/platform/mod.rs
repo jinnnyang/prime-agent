@@ -13,7 +13,7 @@ pub mod windows_console;
 #[cfg(windows)]
 pub(crate) mod windows_pipe;
 
-pub use dirs::{agent_dir, home_dir};
+pub use dirs::{agent_dir, expand_tilde, home_dir};
 pub use file_id::{file_id_from_file, FileId};
 pub use identity::socket_identity;
 pub use process::{
