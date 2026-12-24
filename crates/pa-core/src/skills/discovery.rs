@@ -167,11 +167,11 @@ struct DiscoveryState {
 impl DiscoveryState {
     fn add_ignore_rules(&mut self, dir: &Path) {
         let relative = dir.strip_prefix(&self.root).unwrap_or(dir);
-        let prefix = if relative.as_os_str().is_empty() {
-            String::new()
-        } else {
-            format!("{}/", relative.to_string_lossy().replace('\\', "/"))
-        };
+        let mut prefix = String::new();
+        for component in relative.components() {
+            prefix.push_str(&escape_glob(&component.as_os_str().to_string_lossy()));
+            prefix.push('/');
+        }
         for filename in [".gitignore", ".ignore", ".fdignore"] {
             let ignore_path = dir.join(filename);
             let Ok(content) = std::fs::read_to_string(&ignore_path) else {
@@ -195,6 +195,18 @@ impl DiscoveryState {
             .unwrap_or_else(|_| ignore::gitignore::Gitignore::empty());
         matches!(matcher.matched(path, is_dir), ignore::Match::Ignore(_))
     }
+}
+
+/// Escape the gitignore glob metacharacters in a literal path component.
+fn escape_glob(literal: &str) -> String {
+    let mut escaped = String::with_capacity(literal.len());
+    for ch in literal.chars() {
+        if matches!(ch, '[' | '*' | '?' | '\\') {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    escaped
 }
 
 fn strip_unescaped_trailing_spaces(line: &str) -> &str {
@@ -402,6 +414,18 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn nested_gitignore_prefix_escapes_glob_metacharacters_in_directory_names() {
+        let dir = tempfile::TempDir::new().expect("temp dir");
+        let group = dir.path().join("group[1]");
+        std::fs::create_dir_all(&group).expect("create group dir");
+        std::fs::write(group.join(".gitignore"), "/hidden/\n").expect("write .gitignore");
+        write_skill(&group.join("hidden"), "hidden");
+        write_skill(&group.join("shown"), "shown");
+
+        assert_eq!(skill_names(dir.path()), vec!["shown"]);
     }
 
     #[test]
