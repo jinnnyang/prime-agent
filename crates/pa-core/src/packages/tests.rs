@@ -201,6 +201,7 @@ fn npm_install_list_remove_flow() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn resolve_reinstalls_only_an_unsatisfied_exact_pin() {
     let _guard = super::test_support::ENV_MUTEX.lock().unwrap();
@@ -286,6 +287,7 @@ fn updating_a_pinned_source_explains_the_pin() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn update_unknown_source_is_an_error_with_suggestion() {
     let _guard = super::test_support::ENV_MUTEX.lock().unwrap();
@@ -406,6 +408,7 @@ fn git_ref_checkout_installs_the_pinned_revision() {
     assert!(!installed.join("skills.md").exists(), "pinned ref checkout");
 }
 
+#[cfg(unix)]
 fn local_git_source(bare: &Path, git_ref: Option<&str>) -> GitSource {
     GitSource {
         repo: bare.display().to_string(),
@@ -416,6 +419,7 @@ fn local_git_source(bare: &Path, git_ref: Option<&str>) -> GitSource {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn failed_git_ref_checkout_leaves_nothing_installed() {
     let _guard = super::test_support::ENV_MUTEX.lock().unwrap();
@@ -484,6 +488,7 @@ fn git_update_retries_a_failed_dependency_install_at_an_unchanged_head() {
     assert!(installed.join("node_modules").is_dir());
 }
 
+#[cfg(unix)]
 #[test]
 fn removing_an_unconfigured_npm_source_uninstalls_nothing() {
     let _guard = super::test_support::ENV_MUTEX.lock().unwrap();

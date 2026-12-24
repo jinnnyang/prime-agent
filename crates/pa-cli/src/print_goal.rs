@@ -1384,7 +1384,7 @@ mod tests {
                     content: pa_types::ai::UserContent::Text(
                         // A large history turn: it crosses the reserve headroom on the crossing
                         // turn's request estimate, and the compaction summarizes it away.
-                        String::from("a resumed history turn ") + &"x".repeat(120000),
+                        String::from("a resumed history turn ") + &"x".repeat(120_000),
                     ),
                     timestamp: 1,
                     rest: serde_json::Map::default(),
