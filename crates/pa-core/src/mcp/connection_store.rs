@@ -173,7 +173,7 @@ impl McpConnectionStore {
             drop(lock);
             return Ok(false);
         }
-        let mut records = read_records(&self.path);
+        let mut records = read_records(&self.path)?;
         records.insert(record.connection_id.clone(), record.clone());
         write_records(&self.path, &records)?;
         drop(lock);

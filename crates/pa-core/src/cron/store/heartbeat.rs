@@ -328,7 +328,7 @@ mod tests {
         assert!(store.pause_heartbeat("live-1", now + 1).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), before);
         drop(held);
-        assert_eq!(store.get_heartbeat("live-1"), Some(heartbeat));
+        assert_eq!(store.try_get_heartbeat("live-1").unwrap(), Some(heartbeat));
     }
 
     #[test]
@@ -339,7 +339,7 @@ mod tests {
         let heartbeat = store
             .create_heartbeat(&input("continue the mission", "every 5m", now))
             .unwrap();
-        assert_eq!(store.get_heartbeat("live-1").unwrap().id, heartbeat.id);
+        assert_eq!(store.try_get_heartbeat("live-1").unwrap().unwrap().id, heartbeat.id);
         let paused = store.pause_heartbeat("live-1", now + 1).unwrap().unwrap();
         assert_eq!(paused.status, JobStatus::Paused);
         assert_eq!(paused.next_run_at, None);
@@ -349,7 +349,7 @@ mod tests {
         let second = store
             .create_heartbeat(&input("new instruction", "every 2m", now + 3))
             .unwrap();
-        assert_eq!(store.get_heartbeat("live-1").unwrap().id, second.id);
+        assert_eq!(store.try_get_heartbeat("live-1").unwrap().unwrap().id, second.id);
         assert_eq!(store.list().len(), 2);
         let jobs = store.list();
         let cancelled_first = jobs.iter().find(|job| job.id != second.id).unwrap();
