@@ -1,14 +1,11 @@
 //! The `/model` catalog's TTL-gated refresh and landed-catalog fold,
 //! the picker's open/key handling, and the model/thinking-level application
 //! paths.
+// @fork-change: remove-mandatory-login | MODIFY | symbols=PRIME_INFERENCE_PROVIDER_ID,PRIME_INFERENCE_DEFAULT_MODEL_ID,PRIME_INFERENCE_COMPILED_FALLBACK_MODEL_ID,Duration,UI_REQUEST_TIMEOUT_MS | why=Removed imports used only by the deleted Prime default-model path | ref=cbac26f88
 use super::{
     effort_picker, key_event_to_id, streaming_tray_hint, AgentView, CurrentModel, CycleDirection,
-    DaemonCommand, Duration, KeyEvent, Map, ModelPicker, ModelPickerAction, ModelPickerOptions,
-    Overlay, Result, SessionUi, SetModelOutcome, UI_REQUEST_TIMEOUT_MS,
-};
-use crate::provider_auth::{
-    PRIME_INFERENCE_COMPILED_FALLBACK_MODEL_ID, PRIME_INFERENCE_DEFAULT_MODEL_ID,
-    PRIME_INFERENCE_PROVIDER_ID,
+    DaemonCommand, KeyEvent, Map, ModelPicker, ModelPickerAction, ModelPickerOptions, Overlay,
+    Result, SessionUi, SetModelOutcome,
 };
 use serde_json::Value;
 
@@ -394,62 +391,35 @@ impl SessionUi {
         }
     }
 
-    /// Reads the daemon's current catalog snapshot. When neither the default nor the
-    /// compiled fallback Prime Inference model is listed in the snapshot (a switch to
-    /// an unlisted model fails with `"Model not found"`), skips `set_model` and syncs
-    /// the footer from `get_state`. When one is listed or `get_model_catalog` fails,
-    /// applies the preferred default via [`Self::apply_model_selection`].
-    pub(crate) async fn apply_prime_inference_default_model(&mut self, view: &mut AgentView) {
-        let catalog = self
-            .bounded_request(
-                Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
-                DaemonCommand::GetModelCatalog {
-                    id: None,
-                    active_session_id: self.active_session_id.clone(),
-                    rest: Map::default(),
-                },
-            )
-            .await;
-        let Ok(value) = catalog else {
-            self.apply_model_selection(
-                PRIME_INFERENCE_PROVIDER_ID,
-                PRIME_INFERENCE_DEFAULT_MODEL_ID,
-                view,
-            )
-            .await;
-            return;
-        };
-        let update = parse_model_catalog_update(&value);
-        self.apply_model_catalog(update, view);
-        let preferred_id = [
-            PRIME_INFERENCE_DEFAULT_MODEL_ID,
-            PRIME_INFERENCE_COMPILED_FALLBACK_MODEL_ID,
-        ]
-        .into_iter()
-        .find(|candidate| {
-            self.model_catalog.iter().any(|model| {
-                model.provider == PRIME_INFERENCE_PROVIDER_ID && model.id == *candidate
+    // @fork-change: remove-mandatory-login | DELETE | symbols=SessionUi::apply_prime_inference_default_model | why=Provider-first flow chooses the user's model instead of applying a Prime default | ref=cbac26f88
+
+    // @fork-change: remove-mandatory-login | ADD | symbols=SessionUi::fetch_models_for_provider | why=Supply the post-auth model picker with the signed-in provider's models | ref=cbac26f88
+    /// Synchronously fetch the catalog from the daemon and return the models for one provider.
+    /// Used by the onboarding flow to populate the post-auth model picker (the background
+    /// `spawn_model_catalog_refresh` does not fold while the onboarding pane owns the input loop).
+    /// A failed request or an unreadable catalog is an error; a provider with no models is `Ok`
+    /// and empty.
+    pub(crate) async fn fetch_models_for_provider(
+        &self,
+        provider: &str,
+    ) -> anyhow::Result<Vec<pa_types::ai::Model>> {
+        let value = self
+            .client
+            .request_ok(DaemonCommand::GetModelCatalog {
+                id: None,
+                active_session_id: self.active_session_id.clone(),
+                rest: Map::default(),
             })
-        });
-        if let Some(model_id) = preferred_id {
-            self.apply_model_selection(PRIME_INFERENCE_PROVIDER_ID, model_id, view)
-                .await;
-            return;
-        }
-        let state = self
-            .bounded_request(
-                Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
-                DaemonCommand::GetState {
-                    id: None,
-                    active_session_id: self.active_session_id.clone(),
-                    rest: Map::default(),
-                },
-            )
-            .await;
-        if state.is_ok_and(|data| apply_state_model_label(view, &data, /*fallback*/ None)) {
-            self.update_model_eligibility_filters(view);
-            self.dirty = true;
-        }
+            .await?;
+        let models = value
+            .get("models")
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("the model catalog response has no models"))?;
+        let models: Vec<pa_types::ai::Model> = serde_json::from_value(models)?;
+        Ok(models
+            .into_iter()
+            .filter(|model| model.provider == provider)
+            .collect())
     }
 
     /// Cycle within the available catalog off the UI loop. A `null` answer means "no other model";
@@ -782,179 +752,8 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn onboarding_default_skips_set_model_and_syncs_footer_when_default_absent() {
-        use crate::chat::{ChatEntry, StatusKind};
-        use serde_json::json;
-        use std::sync::{Arc, Mutex};
+    // @fork-change: remove-mandatory-login | DELETE | symbols=onboarding_default_skips_set_model_and_syncs_footer_when_default_absent,onboarding_default_applies_canonical_default_when_present_in_catalog | why=Deleted with the mandatory Prime default-model path | ref=cbac26f88
 
-        tokio::time::timeout(Duration::from_secs(10), async {
-            let dir = tempfile::tempdir().unwrap();
-            let socket = dir.path().join("onboarding-absent.sock");
-            let commands: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
-            let recorded = Arc::clone(&commands);
-            let catalog_models = vec![
-                entry(PRIME_INFERENCE_PROVIDER_ID, "anthropic/claude-fable-5"),
-                entry(PRIME_INFERENCE_PROVIDER_ID, "google/gemini-4-neon"),
-            ];
-            let (mut session, server) = super::super::lifecycle::mock_session_with_handler(
-                &socket,
-                tokio::sync::mpsc::unbounded_channel().0,
-                &[],
-                move |kind, command| {
-                    recorded
-                        .lock()
-                        .unwrap()
-                        .push((kind.to_string(), command.clone()));
-                    match kind {
-                        "get_model_catalog" => Some(json!({
-                            "models": catalog_models,
-                            "configuredProviders": [PRIME_INFERENCE_PROVIDER_ID],
-                        })),
-                        "get_state" => Some(json!({
-                            "model": {
-                                "provider": PRIME_INFERENCE_PROVIDER_ID,
-                                "id": "google/gemini-4-neon",
-                                "reasoning": true,
-                            },
-                            "thinkingLevel": "high",
-                        })),
-                        _ => None,
-                    }
-                },
-            )
-            .await;
-            let mut view = AgentView::new(crate::theme::Theme::builtin(
-                "prime",
-                crate::theme::ColorMode::TrueColor,
-            ));
-
-            session.apply_prime_inference_default_model(&mut view).await;
-
-            let sent = commands.lock().unwrap();
-            assert!(
-                !sent.iter().any(|(kind, _)| kind == "set_model"),
-                "no set_model switch should be sent when {PRIME_INFERENCE_DEFAULT_MODEL_ID} is absent: {sent:?}"
-            );
-            assert!(
-                sent.iter().any(|(kind, _)| kind == "get_model_catalog")
-                    && sent.iter().any(|(kind, _)| kind == "get_state"),
-                "expected catalog snapshot and state refresh commands: {sent:?}"
-            );
-            assert!(
-                !view.chat.iter().any(|row| matches!(
-                    row,
-                    ChatEntry::Status {
-                        kind: StatusKind::Error,
-                        ..
-                    }
-                )),
-                "no error status row should render"
-            );
-            assert_eq!(
-                view.chrome.model_id.as_deref(),
-                Some("google/gemini-4-neon")
-            );
-            assert_eq!(
-                view.chrome.model_provider.as_deref(),
-                Some(PRIME_INFERENCE_PROVIDER_ID)
-            );
-            assert_eq!(view.chrome.thinking_suffix.as_deref(), Some("high"));
-
-            drop(session);
-            server.abort();
-        })
-        .await
-        .expect("onboarding default test completes within ten seconds");
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn onboarding_default_applies_canonical_default_when_present_in_catalog() {
-        use serde_json::json;
-        use std::sync::{Arc, Mutex};
-
-        tokio::time::timeout(Duration::from_secs(10), async {
-            let dir = tempfile::tempdir().unwrap();
-            let socket = dir.path().join("onboarding-present.sock");
-            let commands: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
-            let recorded = Arc::clone(&commands);
-            let catalog_models = vec![
-                entry(PRIME_INFERENCE_PROVIDER_ID, "anthropic/claude-fable-5"),
-                entry(
-                    PRIME_INFERENCE_PROVIDER_ID,
-                    PRIME_INFERENCE_DEFAULT_MODEL_ID,
-                ),
-            ];
-            let (mut session, server) = super::super::lifecycle::mock_session_with_handler(
-                &socket,
-                tokio::sync::mpsc::unbounded_channel().0,
-                &[],
-                move |kind, command| {
-                    recorded
-                        .lock()
-                        .unwrap()
-                        .push((kind.to_string(), command.clone()));
-                    match kind {
-                        "get_model_catalog" => Some(json!({
-                            "models": catalog_models,
-                            "configuredProviders": [PRIME_INFERENCE_PROVIDER_ID],
-                        })),
-                        "get_state" => Some(json!({
-                            "model": {
-                                "provider": PRIME_INFERENCE_PROVIDER_ID,
-                                "id": PRIME_INFERENCE_DEFAULT_MODEL_ID,
-                            },
-                        })),
-                        _ => None,
-                    }
-                },
-            )
-            .await;
-            let mut view = AgentView::new(crate::theme::Theme::builtin(
-                "prime",
-                crate::theme::ColorMode::TrueColor,
-            ));
-
-            session.apply_prime_inference_default_model(&mut view).await;
-
-            let sent = commands.lock().unwrap();
-            let set_models: Vec<(&str, &str)> = sent
-                .iter()
-                .filter(|(kind, _)| kind == "set_model")
-                .map(|(_, cmd)| {
-                    (
-                        cmd["provider"].as_str().unwrap_or_default(),
-                        cmd["modelId"].as_str().unwrap_or_default(),
-                    )
-                })
-                .collect();
-            assert_eq!(
-                set_models,
-                vec![(
-                    PRIME_INFERENCE_PROVIDER_ID,
-                    PRIME_INFERENCE_DEFAULT_MODEL_ID
-                )]
-            );
-            assert_eq!(
-                view.chrome.model_id.as_deref(),
-                Some(PRIME_INFERENCE_DEFAULT_MODEL_ID)
-            );
-            assert_eq!(
-                view.chrome.model_provider.as_deref(),
-                Some(PRIME_INFERENCE_PROVIDER_ID)
-            );
-
-            drop(session);
-            server.abort();
-        })
-        .await
-        .expect("onboarding default test completes within ten seconds");
-    }
-
-    /// The switch chain (model, picked effort) reads the state once: the label, the tray effort
-    /// suffix, and the Anthropic marker share the read after both setters.
     #[cfg(unix)]
     #[tokio::test]
     async fn a_model_switch_with_effort_reads_the_state_once() {

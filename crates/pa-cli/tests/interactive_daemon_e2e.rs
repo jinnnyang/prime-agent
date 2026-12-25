@@ -843,8 +843,12 @@ async fn provisioned_opt_out_home_completes_silently_without_the_question() {
 
 /// The scripted provider-auth surface the full-flow verifier drives: the
 /// Prime Inference row, one api-key provider row, one `mcp:` service row.
+// @fork-change: remove-mandatory-login | MODIFY | symbols=FullFlowProviderAuth,FullFlowProviderAuth::kill_daemon_after_login | why=Let the failed-model-list regression stop the daemon after sign-in | ref=1b7e66854
 struct FullFlowProviderAuth {
     agent_dir: PathBuf,
+    /// Kill this supervisor and its workers once a login stored its credential, so the flow's
+    /// next daemon request fails.
+    kill_daemon_after_login: Option<u32>,
 }
 
 impl FullFlowProviderAuth {
@@ -906,6 +910,7 @@ impl pa_tui::provider_auth::ProviderAuthCommands for FullFlowProviderAuth {
         let provider_id = provider.id.clone();
         let provider_name = provider.name.clone();
         let key = api_key.map(str::to_string);
+        let kill_daemon_after_login = self.kill_daemon_after_login;
         Box::pin(async move {
             let mut auth = pa_core::auth::AuthStorage::create(&agent_dir);
             auth.set(
@@ -919,6 +924,16 @@ impl pa_tui::provider_auth::ProviderAuthCommands for FullFlowProviderAuth {
                 return pa_tui::provider_auth::ProviderAuthOutcome::Error(format!(
                     "Failed to save API key for {provider_name}"
                 ));
+            }
+            // @fork-change: remove-mandatory-login | ADD | symbols=FullFlowProviderAuth::login kill-after-login | why=Simulate a daemon dying after a successful provider sign-in | ref=1b7e66854
+            if let Some(supervisor_pid) = kill_daemon_after_login {
+                let worker_pids = child_pids_of(supervisor_pid);
+                unsafe {
+                    libc::kill(supervisor_pid as i32, libc::SIGKILL);
+                }
+                for pid in worker_pids {
+                    kill_worker(pid);
+                }
             }
             pa_tui::provider_auth::ProviderAuthOutcome::Status(format!(
                 "Saved API key for {provider_name}"
@@ -983,14 +998,36 @@ impl pa_tui::provider_auth::ProviderAuthCommands for FullFlowProviderAuth {
     }
 }
 
+// @fork-change: remove-mandatory-login | MODIFY | symbols=fresh_home_runs_the_full_sign_in_flow_to_completion | why=Drive the provider-first welcome, model picker, and trace question to completion | ref=cbac26f88
 /// The full first-run flow with no usable model (TS `runOnboardingFlow`'s
-/// not-ready branch): every answer, both credentials, and the flag persist.
+/// not-ready branch): provider-first welcome, provider sign-in, model pick, trace answer, and
+/// completion marker.
 #[tokio::test]
 async fn fresh_home_runs_the_full_sign_in_flow_to_completion() {
     let dir = tempfile::TempDir::new().expect("temp dir");
     let agent_dir = dir.path().join("agent");
     let session_dir = agent_dir.join("sessions");
     std::fs::create_dir_all(&session_dir).expect("session dir");
+    // A models.json custom provider carries the model, so the flow's post-auth model picker
+    // resolves without any network.
+    std::fs::write(
+        agent_dir.join("models.json"),
+        serde_json::json!({
+            "providers": {
+                "prime-inference": {
+                    "api": "openai-completions",
+                    "baseUrl": "http://127.0.0.1:9/v1",
+                    "models": [
+                        { "id": "mock-prime", "name": "Mock Prime", "api": "openai-completions",
+                          "baseUrl": "http://127.0.0.1:9/v1", "contextWindow": 128_000,
+                          "maxTokens": 4096 }
+                    ]
+                }
+            }
+        })
+        .to_string(),
+    )
+    .expect("write models.json");
     let supervisor = spawn_supervisor(dir.path());
 
     let script = serde_json::json!({ "responses": [
@@ -1003,8 +1040,6 @@ async fn fresh_home_runs_the_full_sign_in_flow_to_completion() {
     .expect("script.json");
 
     let mut options = base_options(&supervisor, dir.path(), &session_dir);
-    // The readiness probe mirrors the flow's contract: not ready until the
-    // sign-in stores its credential (the model-ready gate at flow end).
     let probe_agent_dir = agent_dir.clone();
     let model_ready = std::sync::Arc::new(move || {
         pa_core::auth::AuthStorage::create(&probe_agent_dir)
@@ -1022,6 +1057,7 @@ async fn fresh_home_runs_the_full_sign_in_flow_to_completion() {
         provider_auth: Some(pa_tui::provider_auth::ProviderAuthCommandsHandle(
             std::sync::Arc::new(FullFlowProviderAuth {
                 agent_dir: agent_dir.clone(),
+                kill_daemon_after_login: None,
             }),
         )),
     });
@@ -1037,25 +1073,20 @@ async fn fresh_home_runs_the_full_sign_in_flow_to_completion() {
             crossterm::event::KeyModifiers::NONE,
         ))
     };
-    // The plan waits on observable readiness, not fixed sleeps: each barrier
-    // holds the queued batch until a rendered frame contains the condition.
     let wait_render = |needle: &str| pa_tui::interactive::HeadlessStep::WaitRender {
         needle: needle.to_string(),
         timeout_ms: 5_000,
     };
     let plan = pa_tui::interactive::HeadlessPlan {
         steps: vec![
+            down(),
             enter(),
             wait_render("Paste a Prime API key below:"),
             pa_tui::interactive::HeadlessStep::Type("faux-prime-key".to_string()),
             enter(),
-            wait_render("Prime Inference is your default. Connect other providers, or continue."),
+            wait_render("Choose a model for this provider."),
+            wait_render("mock-prime"),
             down(),
-            enter(),
-            wait_render("Enter API key"),
-            pa_tui::interactive::HeadlessStep::Type("faux-key".to_string()),
-            enter(),
-            wait_render("\u{2713}"),
             enter(),
             wait_render("Share agent traces"),
             enter(),
@@ -1071,37 +1102,35 @@ async fn fresh_home_runs_the_full_sign_in_flow_to_completion() {
 
     let rendered = outcome.frames.join("\n");
     assert!(
-        rendered.contains("Log in with Prime Intellect"),
-        "the welcome screen's action rendered:\n{rendered}"
+        rendered.contains("Continue without signing in"),
+        "the welcome provider picker rendered its skip row:\n{rendered}"
     );
     assert!(
-        rendered.contains("Login with Prime Intellect"),
-        "the login dialog's heading replaced the brand line:\n{rendered}"
+        rendered.contains("Prime Inference"),
+        "the welcome provider list rendered the Prime row:\n{rendered}"
     );
     assert!(
         rendered.contains("Paste a Prime API key below:"),
         "the paste prompt mounted inside the pane:\n{rendered}"
     );
     assert!(
-        rendered.contains("Prime Inference is your default. Connect other providers, or continue."),
-        "the providers picker rendered:\n{rendered}"
+        rendered.contains("Choose a model for this provider."),
+        "the post-auth model picker rendered:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("mock-prime"),
+        "the provider's model row rendered:\n{rendered}"
     );
     assert!(
         rendered.contains("Share agent traces"),
-        "the trace question ended the flow:\n{rendered}"
+        "the trace question followed the model pick:\n{rendered}"
     );
     assert!(
         rendered.contains("hello full flow"),
         "the completed flow released the pane and the first turn ran:\n{rendered}"
     );
-    // The scripted engine refuses live model switches by design, so the
-    // refusal row is the proof the apply REQUEST reached it.
     assert!(
-        rendered.contains("This session does not support model switching"),
-        "the apply round-tripped and the scripted engine's refusal surfaced:\n{rendered}"
-    );
-    assert!(
-        rendered.contains("Saved API key for Faux Key"),
+        rendered.contains("Saved API key for Prime Inference"),
         "the provider login's status row applied:\n{rendered}"
     );
 
@@ -1121,9 +1150,275 @@ async fn fresh_home_runs_the_full_sign_in_flow_to_completion() {
             .is_some(),
         "the Prime sign-in stored its credential"
     );
+    drop(supervisor);
+}
+
+// @fork-change: remove-mandatory-login | ADD | symbols=a_failed_model_list_after_sign_in_warns_and_leaves_onboarding_open | why=Regression: a failed model-list fetch must keep onboarding open | ref=1b7e66854
+/// A daemon that dies after sign-in must not finish onboarding: the model list cannot load, so
+/// the flow warns and returns to the provider picker with the marker unset.
+#[tokio::test]
+async fn a_failed_model_list_after_sign_in_warns_and_leaves_onboarding_open() {
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let agent_dir = dir.path().join("agent");
+    let session_dir = agent_dir.join("sessions");
+    std::fs::create_dir_all(&session_dir).expect("session dir");
+    let supervisor = spawn_supervisor(dir.path());
+    let script = serde_json::json!({ "responses": [{ "text": "unused", "delayMs": 20 }] });
+    std::fs::write(
+        dir.path().join("script.json"),
+        serde_json::to_string(&script).expect("script json"),
+    )
+    .expect("script.json");
+
+    let mut options = base_options(&supervisor, dir.path(), &session_dir);
+    options.onboarding = Some(pa_tui::interactive::OnboardingTask {
+        sink: std::sync::Arc::new(FreshHomeOnboardingSink {
+            cwd: dir.path().to_path_buf(),
+            agent_dir: agent_dir.clone(),
+        }),
+        model_ready: std::sync::Arc::new(|| false),
+        current_model: None,
+        provider_auth: Some(pa_tui::provider_auth::ProviderAuthCommandsHandle(
+            std::sync::Arc::new(FullFlowProviderAuth {
+                agent_dir: agent_dir.clone(),
+                kill_daemon_after_login: Some(supervisor.child.id()),
+            }),
+        )),
+    });
+    let key = |code: crossterm::event::KeyCode| {
+        pa_tui::interactive::HeadlessStep::Key(crossterm::event::KeyEvent::new(
+            code,
+            crossterm::event::KeyModifiers::NONE,
+        ))
+    };
+    let wait_render = |needle: &str| pa_tui::interactive::HeadlessStep::WaitRender {
+        needle: needle.to_string(),
+        timeout_ms: 10_000,
+    };
+    let plan = pa_tui::interactive::HeadlessPlan {
+        steps: vec![
+            key(crossterm::event::KeyCode::Down),
+            key(crossterm::event::KeyCode::Down),
+            key(crossterm::event::KeyCode::Enter),
+            wait_render("Enter API key:"),
+            pa_tui::interactive::HeadlessStep::Type("faux-key-value".to_string()),
+            key(crossterm::event::KeyCode::Enter),
+            wait_render("model list could not be loaded"),
+            wait_render("Faux Key"),
+            key(crossterm::event::KeyCode::Esc),
+        ],
+        width: 100,
+        height: 30,
+    };
+    let outcome = run_headless_bounded(options, plan)
+        .await
+        .expect("the run survives the dead daemon");
+
+    let rendered = outcome.frames.join("\n");
     assert!(
-        auth.get_all().credential("faux-key").is_some(),
-        "the provider login stored its key"
+        rendered.contains("model list could not be loaded"),
+        "the failed model list surfaced as a warning:\n{rendered}"
+    );
+    let settings = pa_core::settings::SettingsManager::create(dir.path(), &agent_dir);
+    assert!(
+        !settings.get_onboarding_shown(),
+        "a failed model list must not mark onboarding shown"
+    );
+    drop(supervisor);
+}
+
+// @fork-change: remove-mandatory-login | ADD | symbols=an_empty_model_list_after_sign_in_warns_and_leaves_onboarding_open | why=Regression: an empty model-list fetch must keep onboarding open | ref=1b7e66854
+/// A provider with no models must not finish onboarding either: the flow warns and returns to the
+/// provider picker with the marker unset.
+#[tokio::test]
+async fn an_empty_model_list_after_sign_in_warns_and_leaves_onboarding_open() {
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let agent_dir = dir.path().join("agent");
+    let session_dir = agent_dir.join("sessions");
+    std::fs::create_dir_all(&session_dir).expect("session dir");
+    let supervisor = spawn_supervisor(dir.path());
+    let script = serde_json::json!({ "responses": [{ "text": "unused", "delayMs": 20 }] });
+    std::fs::write(
+        dir.path().join("script.json"),
+        serde_json::to_string(&script).expect("script json"),
+    )
+    .expect("script.json");
+
+    let mut options = base_options(&supervisor, dir.path(), &session_dir);
+    options.onboarding = Some(pa_tui::interactive::OnboardingTask {
+        sink: std::sync::Arc::new(FreshHomeOnboardingSink {
+            cwd: dir.path().to_path_buf(),
+            agent_dir: agent_dir.clone(),
+        }),
+        model_ready: std::sync::Arc::new(|| false),
+        current_model: None,
+        provider_auth: Some(pa_tui::provider_auth::ProviderAuthCommandsHandle(
+            std::sync::Arc::new(FullFlowProviderAuth {
+                agent_dir: agent_dir.clone(),
+                kill_daemon_after_login: None,
+            }),
+        )),
+    });
+    let key = |code: crossterm::event::KeyCode| {
+        pa_tui::interactive::HeadlessStep::Key(crossterm::event::KeyEvent::new(
+            code,
+            crossterm::event::KeyModifiers::NONE,
+        ))
+    };
+    let wait_render = |needle: &str| pa_tui::interactive::HeadlessStep::WaitRender {
+        needle: needle.to_string(),
+        timeout_ms: 10_000,
+    };
+    let plan = pa_tui::interactive::HeadlessPlan {
+        steps: vec![
+            key(crossterm::event::KeyCode::Down),
+            key(crossterm::event::KeyCode::Down),
+            key(crossterm::event::KeyCode::Enter),
+            wait_render("Enter API key:"),
+            pa_tui::interactive::HeadlessStep::Type("faux-key-value".to_string()),
+            key(crossterm::event::KeyCode::Enter),
+            wait_render("returned no models"),
+            wait_render("Faux Key"),
+            key(crossterm::event::KeyCode::Esc),
+        ],
+        width: 100,
+        height: 30,
+    };
+    let outcome = run_headless_bounded(options, plan)
+        .await
+        .expect("the run survives the empty model list");
+
+    let rendered = outcome.frames.join("\n");
+    assert!(
+        rendered.contains("returned no models"),
+        "the empty model list surfaced as a warning:\n{rendered}"
+    );
+    let settings = pa_core::settings::SettingsManager::create(dir.path(), &agent_dir);
+    assert!(
+        !settings.get_onboarding_shown(),
+        "an empty model list must not mark onboarding shown"
+    );
+    drop(supervisor);
+}
+
+// @fork-change: remove-mandatory-login | ADD | symbols=esc_on_the_welcome_block_leaves_onboarding_open_for_the_next_launch | why=Esc on the provider-first welcome skips for now and reports aborted | ref=340e98bdd
+/// Esc on the welcome block is "later": the flow ends without marking onboarding shown, so the
+/// next launch shows the welcome block again.
+#[tokio::test]
+async fn esc_on_the_welcome_block_leaves_onboarding_open_for_the_next_launch() {
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let agent_dir = dir.path().join("agent");
+    let session_dir = agent_dir.join("sessions");
+    std::fs::create_dir_all(&session_dir).expect("session dir");
+    let supervisor = spawn_supervisor(dir.path());
+    let script = serde_json::json!({ "responses": [{ "text": "unused", "delayMs": 20 }] });
+    std::fs::write(
+        dir.path().join("script.json"),
+        serde_json::to_string(&script).expect("script json"),
+    )
+    .expect("script.json");
+
+    let mut options = base_options(&supervisor, dir.path(), &session_dir);
+    options.onboarding = Some(pa_tui::interactive::OnboardingTask {
+        sink: std::sync::Arc::new(FreshHomeOnboardingSink {
+            cwd: dir.path().to_path_buf(),
+            agent_dir: agent_dir.clone(),
+        }),
+        model_ready: std::sync::Arc::new(|| false),
+        current_model: None,
+        provider_auth: Some(pa_tui::provider_auth::ProviderAuthCommandsHandle(
+            std::sync::Arc::new(FullFlowProviderAuth {
+                agent_dir: agent_dir.clone(),
+                kill_daemon_after_login: None,
+            }),
+        )),
+    });
+    let plan = pa_tui::interactive::HeadlessPlan {
+        steps: vec![
+            pa_tui::interactive::HeadlessStep::WaitRender {
+                needle: "Continue without signing in".to_string(),
+                timeout_ms: 10_000,
+            },
+            pa_tui::interactive::HeadlessStep::Key(crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Esc,
+                crossterm::event::KeyModifiers::NONE,
+            )),
+        ],
+        width: 100,
+        height: 40,
+    };
+    run_headless_bounded(options, plan)
+        .await
+        .expect("the run ends on Esc");
+    let settings = pa_core::settings::SettingsManager::create(dir.path(), &agent_dir);
+    assert!(
+        !settings.get_onboarding_shown(),
+        "Esc is later: onboarding stays open for the next launch"
+    );
+    let mirror = std::fs::read_to_string(agent_dir.join("telemetry.jsonl"))
+        .expect("the telemetry mirror is written");
+    let completed: Vec<serde_json::Value> = mirror
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|event| event["name"] == "onboarding completed")
+        .collect();
+    assert_eq!(completed.len(), 1, "one unfinished outcome: {mirror}");
+    assert_eq!(completed[0]["properties"]["outcome"], "aborted");
+    drop(supervisor);
+}
+
+// @fork-change: remove-mandatory-login | ADD | symbols=enter_on_continue_without_signing_in_completes_onboarding | why=Continue on the welcome picker is the permanent skip | ref=cbac26f88
+/// Enter on "Continue without signing in" completes onboarding without asking the trace question.
+#[tokio::test]
+async fn enter_on_continue_without_signing_in_completes_onboarding() {
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let agent_dir = dir.path().join("agent");
+    let session_dir = agent_dir.join("sessions");
+    std::fs::create_dir_all(&session_dir).expect("session dir");
+    let supervisor = spawn_supervisor(dir.path());
+    let script = serde_json::json!({ "responses": [{ "text": "unused", "delayMs": 20 }] });
+    std::fs::write(
+        dir.path().join("script.json"),
+        serde_json::to_string(&script).expect("script json"),
+    )
+    .expect("script.json");
+
+    let mut options = base_options(&supervisor, dir.path(), &session_dir);
+    options.onboarding = Some(pa_tui::interactive::OnboardingTask {
+        sink: std::sync::Arc::new(FreshHomeOnboardingSink {
+            cwd: dir.path().to_path_buf(),
+            agent_dir: agent_dir.clone(),
+        }),
+        model_ready: std::sync::Arc::new(|| false),
+        current_model: None,
+        provider_auth: Some(pa_tui::provider_auth::ProviderAuthCommandsHandle(
+            std::sync::Arc::new(FullFlowProviderAuth {
+                agent_dir: agent_dir.clone(),
+                kill_daemon_after_login: None,
+            }),
+        )),
+    });
+    let plan = pa_tui::interactive::HeadlessPlan {
+        steps: vec![
+            pa_tui::interactive::HeadlessStep::WaitRender {
+                needle: "Continue without signing in".to_string(),
+                timeout_ms: 10_000,
+            },
+            pa_tui::interactive::HeadlessStep::Key(crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Enter,
+                crossterm::event::KeyModifiers::NONE,
+            )),
+        ],
+        width: 100,
+        height: 40,
+    };
+    run_headless_bounded(options, plan)
+        .await
+        .expect("the run completes on Enter");
+    let settings = pa_core::settings::SettingsManager::create(dir.path(), &agent_dir);
+    assert!(
+        settings.get_onboarding_shown(),
+        "Enter on Continue completes onboarding"
     );
     drop(supervisor);
 }

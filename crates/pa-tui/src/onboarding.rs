@@ -1,12 +1,14 @@
+// @fork-change: remove-mandatory-login | MODIFY | symbols=onboarding module docs | why=Describe the provider-first onboarding flow in the module docs | ref=cbac26f88
 //! First-run onboarding surface: the brand mark over its animated lab field, the welcome line, and
 //! the flow panels the first-run flow mounts inside the block. [`OnboardingChoice`] is the reusable
-//! question panel. A startup model that is ready skips to the question (TS `immediate: true`); no
-//! usable model runs the full flow (TS `runOnboardingFlow`).
+//! question panel. A startup model that is ready skips to the trace question (TS `immediate: true`);
+//! no usable model runs the provider-first flow (TS `runOnboardingFlow`).
 
 use crate::keybindings::KeybindingsManager;
 use crate::keys::KeyId;
 use crate::onboarding_choice::{OnboardingChoice, OnboardingChoiceOption, OnboardingChoiceOptions};
-use crate::onboarding_flow::{welcome_action_row, welcome_rows, OnboardingPanel};
+// @fork-change: remove-mandatory-login | MODIFY | symbols=onboarding imports | why=The welcome action row was removed; the welcome picker owns provider choice | ref=cbac26f88
+use crate::onboarding_flow::{welcome_rows, OnboardingPanel};
 use crate::theme::{Theme, ThemeColor};
 use crate::{Line, Span};
 use ratatui::style::{Color, Modifier, Style};
@@ -106,33 +108,43 @@ pub enum OnboardingDecision {
     Cancelled,
     /// Exit keys while onboarding owns the pane: quit the app.
     Exit,
-    /// Enter on the welcome screen's login action: the full flow starts.
-    Begin,
-    /// The connect-more-providers picker's answer.
+
+    // @fork-change: remove-mandatory-login | DELETE | symbols=OnboardingDecision::Begin | why=The welcome screen now answers Pick directly instead of a Prime login action | ref=cbac26f88
+    /// A picker's answer (provider list or model list).
     Pick(crate::onboarding_flow::ProviderPick),
 }
 
-/// The onboarding pane state: the animation frame, the started flag (the welcome text never returns
-/// once a flow owns the block), and the mounted flow panel.
+// @fork-change: remove-mandatory-login | MODIFY | symbols=OnboardingScreen | why=Track welcome paragraphs, mouse row offset, and flow warnings | ref=cbac26f88
+/// The onboarding pane state: the animation frame, the mounted flow panel, and whether the welcome
+/// paragraphs ride above a mounted picker.
 #[derive(Debug)]
 pub struct OnboardingScreen {
     frame: u64,
-    flow_started: bool,
     /// The mounted flow panel (the flow never nests its panels, so one slot
     /// covers the sequence).
     panel: Option<OnboardingPanel>,
+    /// Render the two welcome paragraphs above a mounted Providers picker (welcome screen only).
+    show_welcome_rows: bool,
+    /// Block row where the mounted panel's first line sits, recorded at render time so a mouse
+    /// report's row maps to the panel's own rows.
+    panel_top: usize,
+    /// A flow warning (for example a failed model-list fetch) shown above the mounted picker.
+    notice: Option<String>,
 }
 
+// @fork-change: remove-mandatory-login | MODIFY | symbols=OnboardingScreen::default | why=Initialize the welcome, mouse, and notice fields | ref=cbac26f88
 impl Default for OnboardingScreen {
     fn default() -> Self {
         Self {
             frame: 0,
-            flow_started: true,
             panel: Some(OnboardingPanel::Question(OnboardingChoice::new(
                 trace_question_options(),
                 None,
                 trace_question_config(),
             ))),
+            show_welcome_rows: false,
+            panel_top: 0,
+            notice: None,
         }
     }
 }
@@ -145,28 +157,52 @@ impl OnboardingScreen {
         Self::default()
     }
 
-    /// The full flow's splash: the welcome text and the single login action, until Enter starts the
-    /// flow.
+    // @fork-change: remove-mandatory-login | MODIFY | symbols=OnboardingScreen::with_panel,OnboardingScreen::welcome,OnboardingScreen::with_notice,OnboardingScreen::mount_panel | why=Mount the provider-first welcome picker and model picker panels | ref=cbac26f88
+    /// A bare panel host (no welcome paragraphs): used for the post-auth model picker.
     #[must_use]
-    pub fn welcome() -> Self {
+    pub fn with_panel(panel: OnboardingPanel) -> Self {
         Self {
             frame: 0,
-            flow_started: false,
-            panel: None,
+            panel: Some(panel),
+            show_welcome_rows: false,
+            panel_top: 0,
+            notice: None,
         }
     }
 
-    /// Mount one flow panel — the flow has started, and the welcome text never comes back.
-    pub fn mount_panel(&mut self, panel: OnboardingPanel) {
-        self.flow_started = true;
-        self.panel = Some(panel);
+    /// The full flow's welcome splash: the brand mark, the two description paragraphs, and the
+    /// provider picker (with the pinned "Continue without signing in" row) mounted underneath.
+    #[must_use]
+    pub fn welcome(options: Vec<crate::onboarding_flow::ProviderPickerOption>) -> Self {
+        Self {
+            frame: 0,
+            panel: Some(OnboardingPanel::Providers(
+                crate::onboarding_flow::ProviderPicker::welcome(options),
+            )),
+            show_welcome_rows: true,
+            panel_top: 0,
+            notice: None,
+        }
     }
 
+    /// Show a flow warning above the mounted picker (used when the provider's model list cannot
+    /// be used and the flow returns to the provider picker).
+    #[must_use]
+    pub fn with_notice(mut self, notice: String) -> Self {
+        self.notice = Some(notice);
+        self
+    }
+
+    /// Mount one flow panel; the welcome paragraphs and notice only belong to the welcome picker.
+    pub fn mount_panel(&mut self, panel: OnboardingPanel) {
+        self.panel = Some(panel);
+        self.show_welcome_rows = false;
+        self.notice = None;
+    }
+
+    // @fork-change: remove-mandatory-login | MODIFY | symbols=OnboardingScreen::blocked_kind | why=The welcome screen always mounts a provider picker panel | ref=cbac26f88
     pub(crate) fn blocked_kind(&self) -> Option<crate::program_status::BlockedKind> {
         use crate::program_status::BlockedKind;
-        if !self.flow_started {
-            return Some(BlockedKind::Question);
-        }
         match self.panel.as_ref()? {
             OnboardingPanel::Auth { panel, .. } => panel.needs_input().then_some(BlockedKind::Auth),
             OnboardingPanel::Question(_)
@@ -181,6 +217,7 @@ impl OnboardingScreen {
 
     /// Handle one key id. `None` keeps the pane waiting. `osc_sink` carries a
     /// copy's OSC 52 fallback (the login dialog's URL copy).
+    // @fork-change: remove-mandatory-login | MODIFY | symbols=OnboardingScreen::handle_key | why=The welcome screen's keys now route through the mounted provider picker | ref=cbac26f88
     pub(crate) fn handle_key(
         &mut self,
         key: &KeyId,
@@ -192,15 +229,28 @@ impl OnboardingScreen {
         if kb.matches(key, "app.clear") || kb.matches(key, "app.exit") {
             return Some(OnboardingDecision::Exit);
         }
-        if let Some(panel) = self.panel.as_mut() {
-            return panel.handle_key(key, kb, osc_sink);
+        self.panel.as_mut()?.handle_key(key, kb, osc_sink)
+    }
+
+    // @fork-change: remove-mandatory-login | ADD | symbols=OnboardingScreen::handle_mouse | why=Map block-relative mouse reports onto the provider and model picker rows | ref=cbac26f88
+    /// One mouse report over the block: a left press or wheel turn on the mounted picker. The
+    /// report's row is block-relative, so it maps into the picker's own rows first.
+    pub(crate) fn handle_mouse(
+        &mut self,
+        event: &crate::mouse::MouseEvent,
+    ) -> Option<OnboardingDecision> {
+        let Some(OnboardingPanel::Providers(picker)) = self.panel.as_mut() else {
+            return None;
+        };
+        if let Some(delta) = crate::mouse::wheel_scroll_delta(event) {
+            picker.handle_wheel(delta);
+            return None;
         }
-        // The welcome screen binds one key: Enter starts the flow (cancel is
-        // deliberately unbound — signing in is the only way forward).
-        if !self.flow_started && kb.matches(key, "tui.select.confirm") {
-            return Some(OnboardingDecision::Begin);
+        if event.button != crate::mouse::BUTTON_LEFT || !event.press || event.motion {
+            return None;
         }
-        None
+        let row = usize::from(event.y).checked_sub(1 + self.panel_top)?;
+        picker.handle_mouse_click(row).map(OnboardingDecision::Pick)
     }
 
     /// One paste payload: the login dialog's field or the picker's search.
@@ -277,6 +327,7 @@ impl OnboardingScreen {
         }
     }
 
+    // @fork-change: remove-mandatory-login | MODIFY | symbols=OnboardingScreen::render | why=Render welcome paragraphs, flow warnings, and the picker key-hint tray | ref=cbac26f88
     /// The full pane frame; the keybindings manager feeds the mounted panel's hint row.
     pub(crate) fn render(
         &mut self,
@@ -291,16 +342,30 @@ impl OnboardingScreen {
         lines.extend(self.mark_rows(theme, width));
         lines.push(Vec::new());
         lines.push(self.heading_line(theme));
-        // The welcome text and action render only before the flow starts; once a panel owns the
-        // block, its rows mount directly under the heading.
+        // The welcome paragraphs ride above a mounted Providers picker on the welcome screen;
+        // other panels mount directly under the heading.
         match self.panel.as_mut() {
-            None if !self.flow_started => {
-                lines.extend(welcome_rows(theme, width));
-                lines.push(welcome_action_row(theme, width));
-            }
-            // A started flow with no mounted panel keeps one blank row in the gap.
             None => lines.push(Vec::new()),
-            Some(panel) => lines.extend(panel.render(theme, width, kb)),
+            Some(panel) => {
+                if self.show_welcome_rows {
+                    lines.extend(welcome_rows(theme, width));
+                }
+                if let Some(notice) = &self.notice {
+                    for (index, text) in wrap_words(notice, width.saturating_sub(3).max(1))
+                        .iter()
+                        .enumerate()
+                    {
+                        let prefix = if index == 0 { " \u{26a0} " } else { "   " };
+                        lines.push(vec![
+                            Span::raw(prefix.to_string()),
+                            theme.fg_span(ThemeColor::Warning, text),
+                        ]);
+                    }
+                    lines.push(Vec::new());
+                }
+                self.panel_top = lines.len();
+                lines.extend(panel.render(theme, width, kb));
+            }
         }
         // A long sign-in link can wrap through the splash's fixed logo rows. Yield the logo
         // first so the full auth block fits whenever the pane can hold it. On a shorter terminal,
@@ -310,6 +375,15 @@ impl OnboardingScreen {
             if lines.len() > height {
                 lines.drain(..lines.len() - height);
             }
+        }
+        if let Some(OnboardingPanel::Providers(picker)) = self.panel.as_ref() {
+            let chrome = crate::chrome::ChromeState {
+                tray_override: Some(picker.hint_text(kb)),
+                ..Default::default()
+            };
+            let tray = crate::chrome::render_tray(&chrome, theme, width);
+            lines.truncate(height.saturating_sub(1));
+            lines.push(tray);
         }
         while lines.len() < height {
             lines.push(Vec::new());
@@ -569,6 +643,9 @@ pub(crate) fn wrap_words(text: &str, width: usize) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    // @fork-change: remove-mandatory-login | ADD | symbols=PRIME_LOGIN_HEADING | why=Keep the auth panel heading fixture local to tests after removing the product constant | ref=cbac26f88
+    const PRIME_LOGIN_HEADING: &str = "Login with Prime Intellect";
+
     fn kb() -> crate::keybindings::KeybindingsManager {
         crate::keybindings::KeybindingsManager::new()
     }
@@ -646,16 +723,124 @@ mod tests {
         assert_eq!(highlight_wash(&theme), Color::Rgb(235, 235, 235));
     }
 
+    // @fork-change: remove-mandatory-login | ADD | symbols=a_click_on_a_provider_row_selects_it_inside_the_block,the_welcome_block_ends_with_the_key_hint_tray,a_notice_renders_above_the_welcome_picker | why=Cover mouse selection, key-hint tray, and flow warnings on the welcome picker | ref=cbac26f88
+    /// A left click on a provider row inside the rendered block selects it, and Enter then answers
+    /// that provider; the row offset comes from the block's own layout, not a fixed line.
+    #[test]
+    fn a_click_on_a_provider_row_selects_it_inside_the_block() {
+        let theme = Theme::builtin("prime", ColorMode::TrueColor);
+        let options = (0..3)
+            .map(|i| crate::onboarding_flow::ProviderPickerOption {
+                id: format!("provider-{i}"),
+                name: format!("Provider {i}"),
+                connected: false,
+                available: true,
+            })
+            .collect();
+        let mut screen = OnboardingScreen::welcome(options);
+        let rows = screen.render(&theme, 80, 40, &kb());
+        let row = rows
+            .iter()
+            .position(|line| {
+                line.iter()
+                    .map(|span| span.content.as_str())
+                    .collect::<String>()
+                    .contains("Provider 1")
+            })
+            .expect("provider 1 is rendered");
+        let click = crate::mouse::MouseEvent {
+            button: crate::mouse::BUTTON_LEFT,
+            x: 10,
+            y: u16::try_from(row + 1).expect("row fits"),
+            press: true,
+            motion: false,
+            shift: false,
+            alt: false,
+            ctrl: false,
+        };
+        assert!(
+            screen.handle_mouse(&click).is_none(),
+            "a first click selects without confirming"
+        );
+        let mut sink = crate::clipboard::OscSink::Buffer(Vec::new());
+        let decision = screen.handle_key(&crate::keys::KeyId::from("enter"), &kb(), &mut sink);
+        assert!(
+            matches!(
+                decision,
+                Some(OnboardingDecision::Pick(
+                    crate::onboarding_flow::ProviderPick::Provider(ref id)
+                )) if id == "provider-1"
+            ),
+            "Enter answers the clicked provider"
+        );
+    }
+
+    /// The welcome block closes with the tray-style hint row built from the bound keys.
+    #[test]
+    fn the_welcome_block_ends_with_the_key_hint_tray() {
+        let theme = Theme::builtin("prime", ColorMode::TrueColor);
+        let mut screen = OnboardingScreen::welcome(Vec::new());
+        let rows = screen.render(&theme, 100, 40, &kb());
+        let last: String = rows
+            .iter()
+            .rev()
+            .find(|line| !line.is_empty())
+            .expect("the tray row renders")
+            .iter()
+            .map(|span| span.content.as_str())
+            .collect();
+        assert!(
+            last.contains("Enter/\u{2192} select"),
+            "the hint names confirm: {last:?}"
+        );
+        assert!(
+            last.contains("Esc/\u{2190} later"),
+            "the hint names the later exit: {last:?}"
+        );
+    }
+
+    /// A flow warning renders above the mounted picker and keeps the click rows aligned below it.
+    #[test]
+    fn a_notice_renders_above_the_welcome_picker() {
+        let theme = Theme::builtin("prime", ColorMode::TrueColor);
+        let mut screen = OnboardingScreen::welcome(Vec::new())
+            .with_notice("The model list could not be loaded".to_string());
+        let rows = screen.render(&theme, 80, 40, &kb());
+        let warning_row = rows
+            .iter()
+            .position(|line| {
+                line.iter()
+                    .map(|span| span.content.as_str())
+                    .collect::<String>()
+                    .contains("The model list could not be loaded")
+            })
+            .expect("the warning row renders");
+        let continue_row = rows
+            .iter()
+            .position(|line| {
+                line.iter()
+                    .map(|span| span.content.as_str())
+                    .collect::<String>()
+                    .contains("Continue without signing in")
+            })
+            .expect("the welcome picker renders");
+        assert!(
+            warning_row < continue_row,
+            "the warning sits above the picker"
+        );
+    }
+
     /// The guarded arm: `onProgress` step chatter never renders on the onboarding block, the
     /// browser-fallback's direct line does.
+    // @fork-change: remove-mandatory-login | MODIFY | symbols=the_onboarding_fold_drops_step_chatter_keeps_direct_lines | why=Build the screen from the provider-first welcome fixture | ref=cbac26f88
     #[test]
     fn the_onboarding_fold_drops_step_chatter_keeps_direct_lines() {
-        let mut screen = OnboardingScreen::welcome();
+        let mut screen = OnboardingScreen::welcome(Vec::new());
         screen.mount_panel(crate::onboarding_flow::OnboardingPanel::Auth {
             panel: std::boxed::Box::new(crate::auth_panel::AuthPanel::onboarding(
                 "Login to Prime Inference",
             )),
-            heading: Some(crate::onboarding_flow::PRIME_LOGIN_HEADING.to_string()),
+            heading: Some(PRIME_LOGIN_HEADING.to_string()),
         });
         screen.apply_auth_request(crate::auth_panel::AuthPanelRequest::Progress {
             message: "Generating the browser challenge...".to_string(),
@@ -705,14 +890,15 @@ mod tests {
 
     /// `showWaiting` carries no onboarding guard, so the waiting line renders here too — below the
     /// browser URL block.
+    // @fork-change: remove-mandatory-login | MODIFY | symbols=the_onboarding_fold_renders_the_device_flow_waiting_line | why=Build the screen from the provider-first welcome fixture | ref=cbac26f88
     #[test]
     fn the_onboarding_fold_renders_the_device_flow_waiting_line() {
-        let mut screen = OnboardingScreen::welcome();
+        let mut screen = OnboardingScreen::welcome(Vec::new());
         screen.mount_panel(crate::onboarding_flow::OnboardingPanel::Auth {
             panel: std::boxed::Box::new(crate::auth_panel::AuthPanel::onboarding(
                 "Login to GitHub Copilot",
             )),
-            heading: Some(crate::onboarding_flow::PRIME_LOGIN_HEADING.to_string()),
+            heading: Some(PRIME_LOGIN_HEADING.to_string()),
         });
         screen.apply_auth_request(crate::auth_panel::AuthPanelRequest::AuthUrl {
             url: "https://fixture.example/device".to_string(),
@@ -747,14 +933,15 @@ mod tests {
 
     /// When the link wraps, the decorative mark yields its rows to the complete link and the
     /// action row. A 24-row terminal has room for both once the mark is omitted.
+    // @fork-change: remove-mandatory-login | MODIFY | symbols=wrapped_onboarding_auth_url_keeps_the_link_and_actions_visible | why=Build the screen from the provider-first welcome fixture | ref=cbac26f88
     #[test]
     fn wrapped_onboarding_auth_url_keeps_the_link_and_actions_visible() {
-        let mut screen = OnboardingScreen::welcome();
+        let mut screen = OnboardingScreen::welcome(Vec::new());
         screen.mount_panel(crate::onboarding_flow::OnboardingPanel::Auth {
             panel: std::boxed::Box::new(crate::auth_panel::AuthPanel::onboarding(
                 "Login to Prime Inference",
             )),
-            heading: Some(crate::onboarding_flow::PRIME_LOGIN_HEADING.to_string()),
+            heading: Some(PRIME_LOGIN_HEADING.to_string()),
         });
         let url = format!("https://example.test/oauth?state={}", "a".repeat(450));
         screen.apply_auth_request(crate::auth_panel::AuthPanelRequest::AuthUrl {
@@ -801,15 +988,16 @@ mod tests {
 
     /// The `SelectTeam` request mounts the onboarding choice question (the brand line returns — no
     /// heading) with the personal account first and the teams' slugs as identifiers.
+    // @fork-change: remove-mandatory-login | MODIFY | symbols=the_team_selection_mounts_the_onboarding_choice_question | why=Build the screen from the provider-first welcome fixture and local heading fixture | ref=cbac26f88
     #[test]
     fn the_team_selection_mounts_the_onboarding_choice_question() {
         use crate::auth_panel::{AuthPanelRequest, PrimeTeamOption, PrimeTeamPick};
-        let mut screen = OnboardingScreen::welcome();
+        let mut screen = OnboardingScreen::welcome(Vec::new());
         screen.mount_panel(crate::onboarding_flow::OnboardingPanel::Auth {
             panel: std::boxed::Box::new(crate::auth_panel::AuthPanel::onboarding(
                 "Login to Prime Inference",
             )),
-            heading: Some(crate::onboarding_flow::PRIME_LOGIN_HEADING.to_string()),
+            heading: Some(PRIME_LOGIN_HEADING.to_string()),
         });
         let (reply, answer) = tokio::sync::oneshot::channel();
         screen.apply_auth_request(AuthPanelRequest::SelectTeam {

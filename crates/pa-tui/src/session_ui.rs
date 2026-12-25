@@ -915,7 +915,8 @@ mod program_status_tests {
         );
 
         for screen in [
-            crate::onboarding::OnboardingScreen::welcome(),
+            // @fork-change: remove-mandatory-login | MODIFY | symbols=onboarding welcome screen | why=The welcome screen now takes the provider list | ref=cbac26f88
+            crate::onboarding::OnboardingScreen::welcome(Vec::new()),
             crate::onboarding::OnboardingScreen::new(),
         ] {
             v.overlay = Some(Overlay::Onboarding(screen));

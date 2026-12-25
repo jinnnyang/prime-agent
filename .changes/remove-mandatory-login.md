@@ -1,0 +1,1 @@
+- First-run onboarding is provider-first: pick any provider on the welcome screen, sign in, then choose a model; Continue without signing in skips setup, and Esc leaves onboarding for the next launch. A failed or empty model list keeps onboarding open with a warning.
