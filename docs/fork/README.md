@@ -19,7 +19,7 @@ Good examples:
 - `remove-mandatory-login`: onboarding no longer requires a mandatory Prime account login.
 - `self-hosted-catalog`: model catalog data comes from this fork's own source.
 - `isolate-kernel-venv`: kernel bootstrap uses the pinned uv and an isolated Python environment.
-- `install-from-fork-releases`: installs and updates come from the fork's release assets.
+- `update-from-fork`: installs and updates come from the fork's release assets.
 
 Avoid names that need prior history to decode:
 
