@@ -18,7 +18,7 @@ The planned behavior branches are listed in recommended integration order. `plan
 | Branch | Status | Base | Contract | Depends on |
 | --- | --- | --- | --- | --- |
 | [`publish-fork-releases`](branches/publish-fork-releases.md) | planned | `upstream-main` | Fork-owned stable/nightly releases and CI/toolchain baseline | none |
-| [`docker-support`](branches/docker-support.md) | planned | `upstream-main` | Reproducible Docker build and test environment with the pinned toolchain | soft: `publish-fork-releases` |
+| [`docker-support`](branches/docker-support.md) | implemented | `upstream-main` | Long-running Docker sandbox image, host launchers/shell integration, and offline launcher tests | soft: `publish-fork-releases` |
 | [`self-hosted-catalog`](branches/self-hosted-catalog.md) | planned | `upstream-main` | Fork-owned model catalog source, fresh providers, and snapshot reload | none |
 | [`remove-mandatory-login`](branches/remove-mandatory-login.md) | planned | `upstream-main` | Provider-first onboarding without mandatory Prime account login | none |
 | [`isolate-kernel-venv`](branches/isolate-kernel-venv.md) | planned | `upstream-main` | Versioned kernel venv store and reliable uv/project-boundary resolution | none |
@@ -99,7 +99,7 @@ The first branch plan was audited against `origin/main` at `44ebccc28` and `upst
 
 - 188 ahead = 104 pre-#150 fork commits + 45 post-#150 commits + 39 merge commits.
 - The 45 post-#150 commits = 38 upstream copies (27 exact patches and 11 adapted patches) + 7 local adaptations. The copies disappear when branches start from `upstream/main`; the local adaptations are batch reconciliation or test cleanup. The old allowlist restoration commit is unnecessary because `upstream/main` already carries `allowedModels`; preserve only the #119 settings-path detail as a small generic fix if needed.
-- The 104 pre-#150 commits = 63 mapped into the seven history-backed branches + 11 docs/process commits + 7 canceled model-policy experiments + 4 generic maintenance fixes + 17 transient release/dependency/changelog commits + 2 no-op commits. The Docker branch has no historical source commits and adds the currently untracked container files.
+- The 104 pre-#150 commits = 63 mapped into the seven history-backed branches + 11 docs/process commits + 7 canceled model-policy experiments + 4 generic maintenance fixes + 17 transient release/dependency/changelog commits + 2 no-op commits. The Docker branch has no historical source commits and adds the container runtime, launchers, shell integration, docs, and offline tests.
 - Unassigned in this revision: the 11 docs/process commits (fork README positioning, AGENTS.md/CLAUDE.md and PR-target guidance, runbooks, GitNexus notes) and the 4 generic maintenance fixes. Before extraction finishes they must be enumerated and either given a home — for example a `fork-repo-guidance` branch so the rebuilt `main` keeps the fork's contributor instructions — or listed as deliberately dropped; the generic fixes go upstream or into a small branch after triage.
 - `upstream/main` has no `modelCatalog` visibility filters or scoped models. The canceled filter, scoped-model, allowlist-removal, and allowlist-restoration commits are not carried into a feature branch. Clean branches keep upstream's allowlist and add no client-side visibility filters.
 - Old sync merges and cherry-picked upstream copies are deliberately excluded. Each branch is extracted from the desired final behavior and rebased directly on `upstream`.
