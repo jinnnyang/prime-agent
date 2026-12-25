@@ -63,5 +63,5 @@ These rules mirror the repo standards in AGENTS.md - update both whenever either
 
 ## Generated files
 
-- The model catalog is hand-maintained data: `crates/pa-ai/src/models_generated.rs` is hand-written Rust (no generator, no generated JSON — edit it by hand), and the catalog fixture `crates/pa-models/tests/fixtures/catalog.v1.json` refreshes with `scripts/generate-catalog-fixture.py` from the real `PrimeIntellect-ai/prime-agent-catalog` snapshot. Flag edits that would reintroduce a generator or hand-tweak the fixture rows.
+- The model catalog is hand-maintained data: `crates/pa-ai/src/models_generated.rs` is hand-written Rust (no generator, no generated JSON — edit it by hand), and the catalog fixture `crates/pa-models/tests/fixtures/catalog.v1.json` refreshes with `scripts/generate-catalog-fixture.py` from the self-hosted `jinnnyang/prime-agent-catalog` snapshot (the fork-owned catalog source, see `MODEL_CATALOG_URL` in `crates/pa-models/src/fetch.rs`). Flag edits that would reintroduce a generator or hand-tweak the fixture rows.
 - Bulk data files are exempt from the size guidance; the exemption's reason is that the file mirrors an upstream data source.
