@@ -63,6 +63,10 @@ Every feature branch has a context document at `docs/fork/branches/<branch-name>
 
 Use `docs/fork/branches/_template.md` as the starting point. Keep the branch list here in sync with the documents as branches are created, merged, or retired.
 
+## Branch change annotations
+
+Feature branches mark every contiguous `.rs` source change with a machine-readable `// @fork-change: ...` comment and keep branch-specific rules in a `Branch rules: <branch-name>` section of the root `AGENTS.md`; see [Branch change annotations](branch-change-annotations.md). Rebuilt `main` and release trees strip every source marker. Root `AGENTS.md` on `main` ignores `Branch rules` sections that name other branches. The policy applies from `remove-mandatory-login` onward; earlier branches are not backfilled.
+
 ## Upstream update workflow
 
 1. Fast-forward `upstream-main` to upstream `main`.
@@ -79,7 +83,7 @@ The rebase step is automated once a week (a scheduled workflow plus manual dispa
 - Order and membership: the branch-map order is the rebase order, and only branches listed there with Status `active` are touched. `refactor/*`, `backup-*`, and WIP branches are never rebased.
 - Loop: fast-forward `upstream-main` to the upstream `main` tip; for each active branch in order, `git rebase --onto upstream-main <old base> <branch>` using its `Base` column and `git push --force-with-lease origin <branch>`. Feature branches stay linear (no merge commits) so a rebase is a clean replay.
 - Conflict: abort the rebase, leave the remote branch untouched, record the branch and the conflicted files, stop the loop (a stacked branch below a failed parent is skipped), and open an issue labeled `fork-sync-conflict` naming the branch, the conflicted files, and the local commands to reproduce. A partially resolved rebase is never pushed.
-- Rebuild: `main` is rebuilt from `upstream-main` plus the listed branches only when every rebase succeeded; otherwise `main` stays on its last green state. Every push to `main` refires `ci`, `continuous`, and `nightly`, which is expected. The first rebuild is manual; automatic rebuild starts after it.
+- Rebuild: `main` is rebuilt from `upstream-main` plus the listed branches only when every rebase succeeded; otherwise `main` stays on its last green state. The rebuild strips every `@fork-change` source marker from the merged tree before the gates run, and `main` must contain none. Every push to `main` refires `ci`, `continuous`, and `nightly`, which is expected. The first rebuild is manual; automatic rebuild starts after it.
 - The command sequence lives in a checked-in script with a dry-run mode, so the weekly workflow and a local run execute the same steps.
 - Merge the CI/infrastructure baseline (`fork-release`) into `main` before the other feature PRs: `pull_request` workflows run the workflow files from the merge ref (base `main` plus the PR), while `pull_request_target` workflows run the base-branch file. Fork CI customizations only reach PR runs once they are on `main`.
 
@@ -90,7 +94,7 @@ The first rebuild is manual and happens once; the weekly automation starts only 
 1. Freeze and pause: stop merges and disable every Actions workflow in the repository settings so old workflows and schedules do not run against transitional refs.
 2. Mirror upstream: create `upstream-main` at upstream `main`; it only ever fast-forwards.
 3. Extract the branches: for each `planned` branch in branch-map order, start from `upstream-main`, bring in its `Initial source commits` by cherry-pick (resolve by the documented final behavior, not blindly), add `docs/fork/branches/<branch-name>.md`, and run the branch verification. `docker-support` adds the container files, which are in no commit.
-4. Replace the history: keep the old `main` under a temporary ref only while extracting the branches; then rebuild `main` from `upstream-main` plus the branches merged in order and delete the temporary ref. The pre-rebuild `main` history is not retained.
+4. Replace the history: keep the old `main` under a temporary ref only while extracting the branches; then rebuild `main` from `upstream-main` plus the branches merged in order, strip the branch `@fork-change` annotations from the merged tree, ensure the root `AGENTS.md` branch-rules ignore rule is present, and delete the temporary ref. The pre-rebuild `main` history is not retained.
 5. Reset release history: delete every fork release and every fork version tag from before the rebuild. The rebuilt `main` carries upstream's in-tree version, and release numbering restarts from the first release cut from it; no `CHANGELOG.md` carry-over is attempted.
 6. Re-enable only the workflows the fork needs (record the kept and the disabled sets here), then run the gates on `main`.
 7. After the first rebuild is green, add the weekly sync workflow, its script (see [Weekly automatic rebase](#weekly-automatic-rebase)), and the `fork-sync-conflict` issue label.
