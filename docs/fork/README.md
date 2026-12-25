@@ -5,25 +5,28 @@ This fork is a single-maintainer derivative of Prime Agent. It keeps a small set
 ## Repository model
 
 - Upstream `main` is the source of truth and is never edited in this fork.
-- The `upstream` branch mirrors upstream `main` and is only fast-forwarded.
-- `main` is rebuilt from the current `upstream` tip plus the active feature branches, so it always contains upstream history and never copies upstream commits as new commits.
+- The `upstream-main` branch mirrors upstream `main` and is only fast-forwarded.
+- `main` is rebuilt from the current `upstream-main` tip plus the active feature branches, so it always contains upstream history and never copies upstream commits as new commits.
 - `refactor/plan-docs` is a temporary shared branch for designing the restructure; it is archived once `main` is rebuilt, and every feature branch carries its own context document.
-- Each feature branch owns one cohesive behavior change, is based on `upstream`, and is rebased whenever upstream moves.
+- Each feature branch owns one cohesive behavior change, is based on its recorded base (`upstream-main` for a root branch), and is rebased whenever `upstream-main` moves.
+- The pre-restructure `main` history and the fork's historical releases and version tags are discarded at cutover; the rebuilt `main` restarts its version history from upstream's in-tree version (see [First rebuild runbook](#first-rebuild-runbook)).
 
 ## Branch map
 
 The planned behavior branches are listed in recommended integration order. `planned` documents exist for extraction; `candidate` documents cover open issues that are not in the current history yet.
 
-| Branch | Status | Contract | Depends on |
-| --- | --- | --- | --- |
-| [`publish-fork-releases`](branches/publish-fork-releases.md) | planned | Fork-owned stable/nightly releases and CI/toolchain baseline | none |
-| [`docker-support`](branches/docker-support.md) | planned | Reproducible Docker build and test environment with the pinned toolchain | soft: `publish-fork-releases` |
-| [`self-hosted-catalog`](branches/self-hosted-catalog.md) | planned | Fork-owned model catalog source, fresh providers, and snapshot reload | none |
-| [`remove-mandatory-login`](branches/remove-mandatory-login.md) | planned | Provider-first onboarding without mandatory Prime account login | none |
-| [`isolate-kernel-venv`](branches/isolate-kernel-venv.md) | planned | Versioned kernel venv store and reliable uv/project-boundary resolution | none |
-| [`native-windows-runtime`](branches/native-windows-runtime.md) | planned | Native Windows clipboard, ACP pipe handling, and test parity | soft: `isolate-kernel-venv` |
-| [`preserve-session-history`](branches/preserve-session-history.md) | planned | Durable session writes, ACP transcript replay, and session close cleanup | soft: `native-windows-runtime` |
-| [`update-from-fork`](branches/update-from-fork.md) | planned | Install and update from fork release assets and recorded install source | `publish-fork-releases` |
+| Branch | Status | Base | Contract | Depends on |
+| --- | --- | --- | --- | --- |
+| [`publish-fork-releases`](branches/publish-fork-releases.md) | planned | `upstream-main` | Fork-owned stable/nightly releases and CI/toolchain baseline | none |
+| [`docker-support`](branches/docker-support.md) | planned | `upstream-main` | Reproducible Docker build and test environment with the pinned toolchain | soft: `publish-fork-releases` |
+| [`self-hosted-catalog`](branches/self-hosted-catalog.md) | planned | `upstream-main` | Fork-owned model catalog source, fresh providers, and snapshot reload | none |
+| [`remove-mandatory-login`](branches/remove-mandatory-login.md) | planned | `upstream-main` | Provider-first onboarding without mandatory Prime account login | none |
+| [`isolate-kernel-venv`](branches/isolate-kernel-venv.md) | planned | `upstream-main` | Versioned kernel venv store and reliable uv/project-boundary resolution | none |
+| [`native-windows-runtime`](branches/native-windows-runtime.md) | planned | `upstream-main` | Native Windows clipboard, ACP pipe handling, and test parity | soft: `isolate-kernel-venv` |
+| [`preserve-session-history`](branches/preserve-session-history.md) | planned | `upstream-main` | Durable session writes, ACP transcript replay, and session close cleanup | soft: `native-windows-runtime` |
+| [`update-from-fork`](branches/update-from-fork.md) | planned | `publish-fork-releases` | Install and update from fork release assets and recorded install source | `publish-fork-releases` |
+
+`Base` is the branch the weekly rebase replays onto: `upstream-main` for a root branch, or the parent feature branch when one feature builds on another's code. A `Depends on` entry marked `soft` sets merge order only and does not stack the branch. Only branches whose Status is `active` are rebased; `planned` branches that do not exist yet and `candidate` entries are skipped.
 
 Future candidates from open issues:
 
@@ -61,24 +64,35 @@ Use `docs/fork/branches/_template.md` as the starting point. Keep the branch lis
 
 ## Upstream update workflow
 
-1. Fast-forward `upstream` to upstream `main`.
-2. Rebase each feature branch onto the new `upstream` tip.
-3. Rebuild the integration branch from `upstream` and merge feature branches in their documented order.
+1. Fast-forward `upstream-main` to upstream `main`.
+2. Rebase each `active` feature branch onto its recorded base on the new `upstream-main` tip.
+3. Rebuild the integration branch from `upstream-main` and merge feature branches in their documented order.
 4. Update the relevant context documents, then run verification and replace `main`.
 
 ### Weekly automatic rebase
 
 The rebase step is automated once a week (a scheduled workflow plus manual dispatch), so a routine upstream move does not need hand rebasing; a conflict stops the run and leaves the rest to a human.
 
-- Trigger: one weekly schedule and `workflow_dispatch` only. The sync job itself pushes `upstream`, so it must not subscribe to `upstream` pushes — a push-triggered sync would re-trigger itself.
+- Trigger: one weekly schedule and `workflow_dispatch` only. The sync job itself pushes `upstream-main`, so it must not subscribe to `upstream-main` pushes — a push-triggered sync would re-trigger itself.
 - Token: a GitHub App installation token with `contents: write`, never `GITHUB_TOKEN`: pushes made with `GITHUB_TOKEN` fire no `pull_request` synchronize events, so PR checks would not rerun after a rebase.
-- Order and membership: the branch-map order is the rebase order, and only branches listed there are touched. `refactor/*`, `backup-*`, and WIP branches are never rebased.
-- Loop: fast-forward `upstream` to the upstream `main` tip; for each listed branch in order, `git rebase --onto <new parent> <old parent> <branch>` (`upstream` for a root branch, the recorded parent for a stacked one) and `git push --force-with-lease origin <branch>`. Feature branches stay linear (no merge commits) so a rebase is a clean replay.
+- Order and membership: the branch-map order is the rebase order, and only branches listed there with Status `active` are touched. `refactor/*`, `backup-*`, and WIP branches are never rebased.
+- Loop: fast-forward `upstream-main` to the upstream `main` tip; for each active branch in order, `git rebase --onto <new base> <old base> <branch>` using its `Base` column (`upstream-main` for a root branch, the parent feature branch for a stacked one) and `git push --force-with-lease origin <branch>`. Feature branches stay linear (no merge commits) so a rebase is a clean replay.
 - Conflict: abort the rebase, leave the remote branch untouched, record the branch and the conflicted files, stop the loop (a stacked branch below a failed parent is skipped), and open an issue labeled `fork-sync-conflict` naming the branch, the conflicted files, and the local commands to reproduce. A partially resolved rebase is never pushed.
-- Rebuild: `main` is rebuilt from `upstream` plus the listed branches only when every rebase succeeded; otherwise `main` stays on its last green state. Every push to `main` refires `ci`, `continuous`, and `nightly`, which is expected.
+- Rebuild: `main` is rebuilt from `upstream-main` plus the listed branches only when every rebase succeeded; otherwise `main` stays on its last green state. Every push to `main` refires `ci`, `continuous`, and `nightly`, which is expected. The first rebuild is manual; automatic rebuild starts after it.
 - The command sequence lives in a checked-in script with a dry-run mode, so the weekly workflow and a local run execute the same steps.
 - Merge the CI/infrastructure baseline (`publish-fork-releases`) into `main` before the other feature PRs: `pull_request` workflows run the workflow files from the merge ref (base `main` plus the PR), while `pull_request_target` workflows run the base-branch file. Fork CI customizations only reach PR runs once they are on `main`.
 
+## First rebuild runbook
+
+The first rebuild is manual and happens once; the weekly automation starts only after it lands.
+
+1. Freeze and pause: stop merges and disable every Actions workflow in the repository settings so old workflows and schedules do not run against transitional refs.
+2. Mirror upstream: create `upstream-main` at upstream `main`; it only ever fast-forwards.
+3. Extract the branches: for each `planned` branch in branch-map order, start from `upstream-main`, bring in its `Initial source commits` by cherry-pick (resolve by the documented final behavior, not blindly), add `docs/fork/branches/<branch-name>.md`, and run the branch verification. `docker-support` adds the container files, which are in no commit.
+4. Replace the history: keep the old `main` under a temporary ref only while extracting the branches; then rebuild `main` from `upstream-main` plus the branches merged in order and delete the temporary ref. The pre-rebuild `main` history is not retained.
+5. Reset release history: delete every fork release and every fork version tag from before the rebuild. The rebuilt `main` carries upstream's in-tree version, and release numbering restarts from the first release cut from it; no `CHANGELOG.md` carry-over is attempted.
+6. Re-enable only the workflows the fork needs (record the kept and the disabled sets here), then run the gates on `main`.
+7. After the first rebuild is green, add the weekly sync workflow, its script (see [Weekly automatic rebase](#weekly-automatic-rebase)), and the `fork-sync-conflict` issue label.
 ## Rebuild accounting
 
 The first branch plan was audited against `origin/main` at `44ebccc28` and `upstream/main` at `1e2bfc6b2` while `main` was 188 commits ahead and 69 behind:
@@ -86,6 +100,7 @@ The first branch plan was audited against `origin/main` at `44ebccc28` and `upst
 - 188 ahead = 104 pre-#150 fork commits + 45 post-#150 commits + 39 merge commits.
 - The 45 post-#150 commits = 38 upstream copies (27 exact patches and 11 adapted patches) + 7 local adaptations. The copies disappear when branches start from `upstream/main`; the local adaptations are batch reconciliation or test cleanup. The old allowlist restoration commit is unnecessary because `upstream/main` already carries `allowedModels`; preserve only the #119 settings-path detail as a small generic fix if needed.
 - The 104 pre-#150 commits = 63 mapped into the seven history-backed branches + 11 docs/process commits + 7 canceled model-policy experiments + 4 generic maintenance fixes + 17 transient release/dependency/changelog commits + 2 no-op commits. The Docker branch has no historical source commits and adds the currently untracked container files.
+- Unassigned in this revision: the 11 docs/process commits (fork README positioning, AGENTS.md/CLAUDE.md and PR-target guidance, runbooks, GitNexus notes) and the 4 generic maintenance fixes. Before extraction finishes they must be enumerated and either given a home — for example a `fork-repo-guidance` branch so the rebuilt `main` keeps the fork's contributor instructions — or listed as deliberately dropped; the generic fixes go upstream or into a small branch after triage.
 - `upstream/main` has no `modelCatalog` visibility filters or scoped models. The canceled filter, scoped-model, allowlist-removal, and allowlist-restoration commits are not carried into a feature branch. Clean branches keep upstream's allowlist and add no client-side visibility filters.
 - Old sync merges and cherry-picked upstream copies are deliberately excluded. Each branch is extracted from the desired final behavior and rebased directly on `upstream`.
 
