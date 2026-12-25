@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+# Run prime-agent inside a persistent Docker sandbox container.
+set -euo pipefail
+
+die() {
+    printf 'prime-agent-docker: %s\n' "$*" >&2
+    exit 1
+}
+
+command -v docker >/dev/null 2>&1 || die "docker CLI not found. Install Docker Engine or Docker Desktop first."
+docker info >/dev/null 2>&1 || die "Docker daemon is not reachable."
+
+image="${PRIME_AGENT_DOCKER_IMAGE:-prime-agent-docker:latest}"
+workspace="${PRIME_AGENT_DOCKER_WORKSPACE:-$PWD}"
+[[ -d "$workspace" ]] || die "workspace directory does not exist: $workspace"
+workspace="$(cd "$workspace" && pwd -P)"
+container_workspace="$workspace"
+tmp_size="${PRIME_AGENT_DOCKER_TMP_SIZE:-1g}"
+
+env_var_names=(
+    TERM
+    HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY
+    http_proxy https_proxy all_proxy no_proxy
+    SSL_CERT_FILE SSL_CERT_DIR REQUESTS_CA_BUNDLE NODE_EXTRA_CA_CERTS
+    PRIME_AGENT_MODEL PRIME_AGENT_MODEL_PROVIDER
+    PRIME_AGENT_INFERENCE_API_BASE_URL PRIME_AGENT_INFERENCE_FRONTEND_URL
+    PRIME_AGENT_DOWNLOAD_BASE_URL PRIME_AGENT_ALLOW_HTTP
+    PRIME_AGENT_TELEMETRY PRIME_AGENT_TELEMETRY_ORIGIN
+    PRIME_AGENT_RELEASE_CHANNEL
+    PRIME_AGENT_TRACES_API_KEY PRIME_AGENT_TRACES_BASE_URL
+    PRIME_AGENT_TRACES_PROVIDER_ID PRIME_AGENT_TRACES_PROVIDER_NAME
+    PRIME_AGENT_WEBSEARCH_PROVIDER
+    PRIME_API_KEY
+    ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN
+    OPENAI_API_KEY
+    GEMINI_API_KEY GEMINI_ACCESS_TOKEN
+    AZURE_OPENAI_API_KEY
+    DEEPSEEK_API_KEY
+    GOOGLE_CLOUD_API_KEY
+    GROQ_API_KEY
+    CEREBRAS_API_KEY
+    XAI_API_KEY
+    OPENROUTER_API_KEY
+    AI_GATEWAY_API_KEY
+    ZAI_API_KEY
+    MISTRAL_API_KEY
+    MINIMAX_API_KEY MINIMAX_CN_API_KEY
+    MOONSHOT_API_KEY
+    HF_TOKEN
+    FIREWORKS_API_KEY
+    OPENCODE_API_KEY
+    KIMI_API_KEY
+    CLOUDFLARE_API_KEY
+    XIAOMI_API_KEY
+    XIAOMI_TOKEN_PLAN_CN_API_KEY
+    XIAOMI_TOKEN_PLAN_AMS_API_KEY
+    XIAOMI_TOKEN_PLAN_SGP_API_KEY
+    COPILOT_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN
+)
+
+state_dir="${PRIME_AGENT_DOCKER_STATE_DIR:-}"
+state_mount=""
+if [[ -n "$state_dir" ]]; then
+    mkdir -p "$state_dir" || die "could not create state directory: $state_dir"
+    state_dir="$(cd "$state_dir" && pwd -P)"
+    state_mount="${state_dir}:/home/prime/.prime/agent"
+fi
+
+if [[ -n "${PRIME_AGENT_DOCKER_NAME:-}" ]]; then
+    container="$PRIME_AGENT_DOCKER_NAME"
+else
+    workspace_hash="$(printf '%s' "$workspace" | cksum | awk '{print $1}')"
+    workspace_leaf="$(basename "$workspace" | LC_ALL=C tr -cd 'A-Za-z0-9_.-' | cut -c1-24)"
+    container="prime-agent-sbx-${workspace_leaf:-workspace}-${workspace_hash}"
+fi
+
+docker image inspect "$image" >/dev/null 2>&1 || die "image not found: $image. Build it from the repository root with: docker build -t $image ."
+image_id="$(docker image inspect -f '{{.Id}}' "$image")"
+
+existing_status="$(docker inspect -f '{{.State.Status}}' "$container" 2>/dev/null || true)"
+if [[ -n "$existing_status" ]]; then
+    existing_image="$(docker inspect -f '{{index .Config.Labels "prime-agent.docker.image"}}' "$container" 2>/dev/null || true)"
+    if [[ -n "$existing_image" && "$existing_image" != "<no value>" && "$existing_image" != "$image" ]]; then
+        die "container $container was created with image $existing_image, not $image. Recreate it with: docker rm -f $container"
+    fi
+    existing_image_id="$(docker inspect -f '{{index .Config.Labels "prime-agent.docker.image-id"}}' "$container" 2>/dev/null || true)"
+    if [[ "$existing_image_id" == "<no value>" ]]; then
+        existing_image_id=""
+    fi
+    if [[ "$existing_image_id" != "$image_id" ]]; then
+        die "container $container was created with image id ${existing_image_id:-<unknown>}, not $image_id. Recreate it with: docker rm -f $container"
+    fi
+    existing_workspace="$(docker inspect -f '{{index .Config.Labels "prime-agent.docker.workspace"}}' "$container" 2>/dev/null || true)"
+    existing_managed="$(docker inspect -f '{{index .Config.Labels "prime-agent.docker.managed"}}' "$container" 2>/dev/null || true)"
+    if [[ "$existing_managed" != "true" ]]; then
+        die "container $container is not managed by prime-agent-docker. Use a different name with PRIME_AGENT_DOCKER_NAME or remove it."
+    fi
+    if [[ "$existing_workspace" == "<no value>" ]]; then
+        existing_workspace=""
+    fi
+    if [[ "$existing_workspace" != "$workspace" ]]; then
+        die "container $container was created for workspace $existing_workspace, not $workspace. Recreate it with: docker rm -f $container"
+    fi
+    existing_state="$(docker inspect -f '{{index .Config.Labels "prime-agent.docker.state-dir"}}' "$container" 2>/dev/null || true)"
+    if [[ "$existing_state" == "<no value>" ]]; then
+        existing_state=""
+    fi
+    if [[ "$existing_state" != "$state_dir" ]]; then
+        die "container $container was created with a different state mount. Recreate it with: docker rm -f $container"
+    fi
+    if [[ "$existing_status" != "running" ]]; then
+        docker start "$container" >/dev/null || die "failed to start container $container"
+    fi
+else
+    run_args=(
+        run -d --name "$container"
+        --label "prime-agent.docker.managed=true"
+        --label "prime-agent.docker.image=$image"
+        --label "prime-agent.docker.image-id=$image_id"
+        --label "prime-agent.docker.workspace=$workspace"
+        --label "prime-agent.docker.state-dir=$state_dir"
+        --hostname prime-agent
+        --init
+        --cap-drop=ALL
+        --security-opt=no-new-privileges
+        --tmpfs "/tmp:rw,nosuid,nodev,size=$tmp_size,mode=1777"
+        --workdir "$container_workspace"
+    )
+    if [[ -n "${PRIME_AGENT_DOCKER_USER:-}" ]]; then
+        run_args+=(--user "$PRIME_AGENT_DOCKER_USER")
+    else
+        run_args+=(--user "$(id -u):$(id -g)")
+    fi
+    workspace_mount="$workspace:$container_workspace"
+    if [[ "${PRIME_AGENT_DOCKER_WORKSPACE_RO:-}" == "1" ]]; then
+        workspace_mount="${workspace_mount}:ro"
+    fi
+    run_args+=(--volume "$workspace_mount")
+    if [[ -n "$state_mount" ]]; then
+        run_args+=(--volume "$state_mount")
+    fi
+    if [[ -n "${PRIME_AGENT_DOCKER_MOUNTS:-}" ]]; then
+        while IFS= read -r mount || [[ -n "$mount" ]]; do
+            mount="${mount%$'\r'}"
+            mount="${mount#"${mount%%[![:space:]]*}"}"
+            mount="${mount%"${mount##*[![:space:]]}"}"
+            [[ -n "$mount" ]] || continue
+            case "$mount" in
+                \#*) continue ;;
+            esac
+            run_args+=(--volume "$mount")
+        done <<< "$PRIME_AGENT_DOCKER_MOUNTS"
+    fi
+    if [[ -n "${PRIME_AGENT_DOCKER_NETWORK:-}" ]]; then
+        run_args+=(--network "$PRIME_AGENT_DOCKER_NETWORK")
+    fi
+    run_args+=(--entrypoint /bin/sleep "$image" infinity)
+    docker "${run_args[@]}" >/dev/null || die "failed to start container $container"
+fi
+
+exec_args=(exec -i)
+if [[ -t 0 && -t 1 ]]; then
+    exec_args+=(-t)
+fi
+for var in "${env_var_names[@]}"; do
+    if [[ -n "${!var+x}" && -n "${!var}" ]]; then
+        exec_args+=(--env "$var=${!var}")
+    fi
+done
+exec_args+=(-w "$container_workspace" "$container" /opt/prime-agent/prime-agent)
+exec docker "${exec_args[@]}" "$@"
