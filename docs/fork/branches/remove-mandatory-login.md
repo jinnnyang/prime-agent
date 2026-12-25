@@ -33,7 +33,7 @@ Make first-run onboarding provider-first and usable without requiring a Prime ac
 ## Dependencies and merge order
 - Base: `upstream-main`
 - Composes with: none
-- Merge order: after `publish-fork-releases`; independent of catalog and kernel branches.
+- Merge order: after `fork-release`; independent of catalog and kernel branches.
 
 ## Rebase notes
 - Upstream touchpoints: Onboarding UI, provider/model picker flow, onboarding e2e.

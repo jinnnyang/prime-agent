@@ -17,14 +17,13 @@ Every feature branch is developed from `upstream-main` and can be selected indep
 
 | Branch | Status | Base | Contract | Composes with |
 | --- | --- | --- | --- | --- |
-| [`publish-fork-releases`](branches/publish-fork-releases.md) | active | `upstream-main` | Fork-owned stable/nightly releases and CI/toolchain baseline | none |
-| [`docker-support`](branches/docker-support.md) | implemented | `upstream-main` | Long-running Docker sandbox image, host launchers/shell integration, and offline launcher tests | optional: `publish-fork-releases` |
+| [`fork-release`](branches/fork-release.md) | active | `upstream-main` | Fork-owned stable/nightly releases, CI/toolchain baseline, and install/update from fork release assets | none |
+| [`docker-support`](branches/docker-support.md) | implemented | `upstream-main` | Long-running Docker sandbox image, host launchers/shell integration, and offline launcher tests | optional: `fork-release` |
 | [`self-hosted-catalog`](branches/self-hosted-catalog.md) | planned | `upstream-main` | Fork-owned model catalog source, fresh providers, and snapshot reload | none |
 | [`remove-mandatory-login`](branches/remove-mandatory-login.md) | planned | `upstream-main` | Provider-first onboarding without mandatory Prime account login | none |
 | [`isolate-kernel-venv`](branches/isolate-kernel-venv.md) | planned | `upstream-main` | Versioned kernel venv store and reliable uv/project-boundary resolution | none |
 | [`native-windows-runtime`](branches/native-windows-runtime.md) | planned | `upstream-main` | Native Windows clipboard, ACP pipe handling, and test parity | optional: `isolate-kernel-venv` |
 | [`preserve-session-history`](branches/preserve-session-history.md) | planned | `upstream-main` | Durable session writes, ACP transcript replay, and session close cleanup | optional: `native-windows-runtime` |
-| [`update-from-fork`](branches/update-from-fork.md) | planned | `upstream-main` | Install and update from fork release assets and recorded install source | optional: `publish-fork-releases` |
 
 `Base` is the branch the weekly rebase replays onto. `Composes with` is an optional merge-order or compatibility hint, not a hard dependency. Only branches whose Status is `active` are rebased; `planned` branches that do not exist yet and `candidate` entries are skipped.
 
@@ -34,7 +33,7 @@ Future candidates from open issues:
 - [`delegate-and-track-work`](branches/delegate-and-track-work.md) — #96 and #97, candidate, not in current history.
 - [`support-android-termux`](branches/support-android-termux.md) — #130, candidate, optional companion to release/update tooling.
 
-Recommended merge order: `publish-fork-releases`, `docker-support`, `self-hosted-catalog`, `remove-mandatory-login`, `isolate-kernel-venv`, `native-windows-runtime`, `preserve-session-history`, `update-from-fork`. This is only an integration order; it does not imply a hard dependency between branches.
+Recommended merge order: `fork-release`, `docker-support`, `self-hosted-catalog`, `remove-mandatory-login`, `isolate-kernel-venv`, `native-windows-runtime`, `preserve-session-history`. This is only an integration order; it does not imply a hard dependency between branches.
 
 For an assembly guide, see `docs/fork/branch-dependencies.mmd`.
 
@@ -47,7 +46,7 @@ Good examples:
 - `remove-mandatory-login`: onboarding no longer requires a mandatory Prime account login.
 - `self-hosted-catalog`: model catalog data comes from this fork's own source.
 - `isolate-kernel-venv`: kernel bootstrap uses the pinned uv and an isolated Python environment.
-- `update-from-fork`: installs and updates come from the fork's release assets.
+- `fork-release`: releases, installs, and updates come from the fork's release assets.
 
 Avoid names that need prior history to decode:
 
@@ -82,7 +81,7 @@ The rebase step is automated once a week (a scheduled workflow plus manual dispa
 - Conflict: abort the rebase, leave the remote branch untouched, record the branch and the conflicted files, stop the loop (a stacked branch below a failed parent is skipped), and open an issue labeled `fork-sync-conflict` naming the branch, the conflicted files, and the local commands to reproduce. A partially resolved rebase is never pushed.
 - Rebuild: `main` is rebuilt from `upstream-main` plus the listed branches only when every rebase succeeded; otherwise `main` stays on its last green state. Every push to `main` refires `ci`, `continuous`, and `nightly`, which is expected. The first rebuild is manual; automatic rebuild starts after it.
 - The command sequence lives in a checked-in script with a dry-run mode, so the weekly workflow and a local run execute the same steps.
-- Merge the CI/infrastructure baseline (`publish-fork-releases`) into `main` before the other feature PRs: `pull_request` workflows run the workflow files from the merge ref (base `main` plus the PR), while `pull_request_target` workflows run the base-branch file. Fork CI customizations only reach PR runs once they are on `main`.
+- Merge the CI/infrastructure baseline (`fork-release`) into `main` before the other feature PRs: `pull_request` workflows run the workflow files from the merge ref (base `main` plus the PR), while `pull_request_target` workflows run the base-branch file. Fork CI customizations only reach PR runs once they are on `main`.
 
 ## First rebuild runbook
 

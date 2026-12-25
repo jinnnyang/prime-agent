@@ -37,7 +37,7 @@ Use the fork-owned pre-curated model catalog source and keep running sessions in
 ## Dependencies and merge order
 - Base: `upstream-main`
 - Composes with: none
-- Merge order: after `publish-fork-releases`; independent of the onboarding and kernel branches.
+- Merge order: after `fork-release`; independent of the onboarding and kernel branches.
 
 ## Rebase notes
 - Upstream touchpoints: Catalog fetch, bundle scripts, and model registry tests.

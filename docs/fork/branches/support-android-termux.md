@@ -31,7 +31,7 @@ Make Prime Agent installable and runnable on Android aarch64 Termux from fork re
 
 ## Dependencies and merge order
 - Base: `upstream-main`
-- Composes with: optional: `publish-fork-releases` and `update-from-fork`
+- Composes with: optional: `fork-release`
 - Merge order: after the seven core branches, once release matrix and installer contracts exist.
 
 ## Rebase notes

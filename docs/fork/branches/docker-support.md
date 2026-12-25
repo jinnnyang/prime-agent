@@ -36,10 +36,10 @@ Run `prime-agent` inside a long-running Docker sandbox container whose daemon, w
 
 ## Dependencies and merge order
 - Base: `upstream-main`
-- Composes with: optional: `publish-fork-releases` for the pinned Rust 1.98.1 toolchain and release payload/catalog conventions; no hard dependency on any feature branch.
-- Merge order: after `publish-fork-releases`; early in the rebuilt fork line for repeatable validation. `native-windows-runtime` has no code dependency but may refine the Windows runtime experience later.
+- Composes with: optional: `fork-release` for the pinned Rust 1.98.1 toolchain and release payload/catalog conventions; no hard dependency on any feature branch.
+- Merge order: after `fork-release`; early in the rebuilt fork line for repeatable validation. `native-windows-runtime` has no code dependency but may refine the Windows runtime experience later.
 
 ## Rebase notes
 - Upstream touchpoints: root `Cargo.toml` workspace version for `package.json`; `scripts/release/bundle_catalog.py` CLI/flags and catalog asset names; `prime-agent-runtime/` and `skills/` payload layout; `LICENSE`/`README.md`; pinned Rust toolchain/image; `Makefile` and `.github/workflows/ci.yml` packaging test wiring.
-- Known conflict areas: minimal because most files are new root/script files; `Makefile` `.PHONY` and the CI packaging job are the likely small conflicts. Keep `CATALOG_MODE=network` aligned with release catalog generation and keep fixture mode for offline validation. Update the image toolchain when `publish-fork-releases` updates the pinned Rust version.
+- Known conflict areas: minimal because most files are new root/script files; `Makefile` `.PHONY` and the CI packaging job are the likely small conflicts. Keep `CATALOG_MODE=network` aligned with release catalog generation and keep fixture mode for offline validation. Update the image toolchain when `fork-release` updates the pinned Rust version.
 - Last reviewed upstream commit: `1e2bfc6b2`.
