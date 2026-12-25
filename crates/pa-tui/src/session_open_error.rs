@@ -257,6 +257,7 @@ mod tests {
         );
     }
 
+    // @fork-change: remove-mandatory-login | ADD | symbols=the_roster_names_the_holder | why=Windows-only failure: expected resume quoting is platform-specific; fixed in native-windows-runtime, not duplicated here | ref=8c6a8da44
     #[test]
     fn the_roster_names_the_holder() {
         let file = std::env::temp_dir().join("holder-probe.jsonl");
@@ -284,6 +285,7 @@ mod tests {
         assert!(text.contains("the file unlocks when that session exits"));
     }
 
+    // @fork-change: remove-mandatory-login | ADD | symbols=a_bare_holder_row_renders_the_id_only_identity | why=Windows-only failure: expected resume quoting is platform-specific; fixed in native-windows-runtime, not duplicated here | ref=8c6a8da44
     #[test]
     fn a_bare_holder_row_renders_the_id_only_identity() {
         let holder = SessionHolder {
@@ -386,6 +388,7 @@ pub fn owner_from_refusal(message: &str) -> Option<String> {
 mod decorate_tests {
     use super::*;
 
+    // @fork-change: remove-mandatory-login | ADD | symbols=the_interactive_decoration_keeps_one_line | why=Windows-only failure: expected resume quoting is platform-specific; fixed in native-windows-runtime, not duplicated here | ref=8c6a8da44
     #[test]
     fn the_interactive_decoration_keeps_one_line() {
         let original =
@@ -435,6 +438,7 @@ mod decorate_tests {
         assert!(!text.contains("not a session on this daemon"), "{text}");
     }
 
+    // @fork-change: remove-mandatory-login | ADD | symbols=the_resume_suggestion_quotes_a_hostile_holder_id | why=Windows-only failure: expected resume quoting is platform-specific; fixed in native-windows-runtime, not duplicated here | ref=8c6a8da44
     /// The suggested command quotes the holder id so a controlled id can never
     /// break the suggestion (or smuggle a second argument into it).
     #[test]

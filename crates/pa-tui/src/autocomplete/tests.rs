@@ -775,6 +775,7 @@ fn at_index_matches_the_walk_suggestions() {
     }
 }
 
+// @fork-change: remove-mandatory-login | ADD | symbols=at_lookup_answers_inline_from_a_built_index | why=Windows-only failure: notify emits a spurious .git Modify(Any) event that rebuilds the index; fixed in native-windows-runtime | ref=8c6a8da44
 #[test]
 fn at_lookup_answers_inline_from_a_built_index() {
     let outer = parity_fixture();
@@ -880,6 +881,7 @@ fn random_queries(forms: &[String], rng: &mut XorShift) -> Vec<String> {
     queries
 }
 
+// @fork-change: remove-mandatory-login | ADD | symbols=at_index_matches_the_walk_on_random_trees | why=Windows-only failure: notify emits a spurious .git Modify(Any) event that rebuilds the index; fixed in native-windows-runtime | ref=8c6a8da44
 /// The index answers what the full, uncut walk ranks — fd's walk rules, the shared
 /// matcher, and the shared ranking — on random trees, one small and one large enough
 /// for a multi-chunk scan; where the walk's result cut cannot apply (at most

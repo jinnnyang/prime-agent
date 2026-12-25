@@ -37,14 +37,16 @@ pub trait OnboardingSink: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = ()> + Send + '_>>;
 }
 
+// @fork-change: remove-mandatory-login | MODIFY | symbols=ModelReadiness,OnboardingTask | why=Describe the provider-first flow in the readiness and task docs | ref=cbac26f88
 /// The model-readiness probe: the composition root re-resolves the startup model chain, because the
-/// flow's own steps can change the answer (the Prime sign-in configures the startup model).
+/// flow's own steps can change the answer (a provider sign-in and model pick configure the startup
+/// model).
 pub type ModelReadiness = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// The first-run flow to run before the session screen: the model-ready branch asks the trace
-/// question on the immediate splash; a home with no usable model runs the full flow — the
-/// welcome login, the Prime Inference sign-in, the default-model apply, the
-/// connect-more-providers picker, and the trace question.
+/// question on the immediate splash; a home with no usable model runs the provider-first flow —
+/// the welcome provider picker, the chosen provider's sign-in, the model picker, and the trace
+/// question.
 #[derive(Clone)]
 pub struct OnboardingTask {
     pub sink: std::sync::Arc<dyn OnboardingSink>,
@@ -222,6 +224,15 @@ async fn drive_onboarding_pane(
                 UiInput::Paste(text) => {
                     pane.handle_paste(&text);
                 }
+                // @fork-change: remove-mandatory-login | ADD | symbols=drive_onboarding_pane::mouse | why=Forward onboarding mouse reports to the provider picker | ref=24210395e
+                UiInput::Mouse(event) => {
+                    if let Some(decision) = pane.handle_mouse(&event) {
+                        if let Some(task) = flow.take() {
+                            task.end().await;
+                        }
+                        return Ok((pane, PaneOutcome::Decision(decision)));
+                    }
+                }
                 // The headless plan completed while the pane owned the channel: mark the run loop's
                 // flag (the pane keeps driving until the channel closes or a decision ends it).
                 UiInput::HeadlessDone => *drive.headless_done = true,
@@ -267,7 +278,9 @@ async fn drive_onboarding_pane(
                 | UiInput::SubmitAndSettle { .. }
                 | UiInput::SettleIdle
                 | UiInput::InputChunkEnd
-                | UiInput::Mouse(_)
+
+                // @fork-change: remove-mandatory-login | DELETE | symbols=drive_onboarding_pane::mouse no-op | why=Mouse reports are handled above instead of ignored | ref=24210395e
+
                 | UiInput::WaitIdle { .. }
                 | UiInput::ScrollTop
                 | UiInput::Resize => {}
@@ -319,6 +332,27 @@ pub(super) async fn run_onboarding_phase(
     result
 }
 
+// @fork-change: remove-mandatory-login | ADD | symbols=ProviderAuthAttempt,ProviderAuthAttempt::Completed,ProviderAuthAttempt::Retry,ProviderAuthAttempt::Exit,ProviderAuthAttempt::InputClosed | why=Distinguish retry, exit, and closed input for provider auth in the welcome loop | ref=cbac26f88
+enum ProviderAuthAttempt {
+    /// Credentials landed: fetch the provider's models and continue to the model picker.
+    Completed,
+    /// The login failed or was cancelled: return to the provider picker.
+    Retry,
+    /// The user pressed an exit key: quit the app.
+    Exit,
+    /// The input channel closed: end the flow without marking it shown.
+    InputClosed,
+}
+
+// @fork-change: remove-mandatory-login | ADD | symbols=TraceQuestionFlow,TraceQuestionFlow::Selected,TraceQuestionFlow::Cancelled,TraceQuestionFlow::Exit,TraceQuestionFlow::InputClosed | why=Represent the trace question's selected, cancelled, exit, and closed-input outcomes | ref=cbac26f88
+enum TraceQuestionFlow {
+    Selected(usize),
+    Cancelled,
+    Exit,
+    InputClosed,
+}
+
+// @fork-change: remove-mandatory-login | MODIFY | symbols=run_onboarding_flow | why=Use the shared trace question helper and provider-first welcome loop | ref=cbac26f88
 async fn run_onboarding_flow(
     task: &OnboardingTask,
     session: &mut SessionUi,
@@ -336,13 +370,10 @@ async fn run_onboarding_flow(
             return Ok(false);
         }
         // The model-ready branch: the immediate splash mounts the trace question alone.
-        let screen = crate::onboarding::OnboardingScreen::new();
-        let (_screen, outcome) =
-            drive_onboarding_pane(view, &mut *drive, screen, None, &mut session.osc_sink).await?;
-        match outcome {
-            PaneOutcome::InputClosed => return Ok(false),
-            PaneOutcome::Decision(crate::onboarding::OnboardingDecision::Exit) => return Ok(true),
-            PaneOutcome::Decision(crate::onboarding::OnboardingDecision::Selected(index)) => {
+        match ask_trace_question(session, view, drive).await? {
+            TraceQuestionFlow::Exit => return Ok(true),
+            TraceQuestionFlow::InputClosed => return Ok(false),
+            TraceQuestionFlow::Selected(index) => {
                 // `Share` opts in; `Not now` keeps traces off. A write that fails surfaces as a
                 // warning row: the flow still settled this run, but an unpersisted marker
                 // re-mounts it next launch — the user must know, the run never dies over it.
@@ -350,14 +381,7 @@ async fn run_onboarding_flow(
                     warn_onboarding_persist_failure(session, view, &error);
                 }
             }
-            PaneOutcome::Decision(crate::onboarding::OnboardingDecision::Cancelled) => {}
-            PaneOutcome::Decision(
-                crate::onboarding::OnboardingDecision::Begin
-                | crate::onboarding::OnboardingDecision::Pick(_),
-            )
-            | PaneOutcome::Flow(_) => {
-                unreachable!("the question panel yields Selected or Cancelled only")
-            }
+            TraceQuestionFlow::Cancelled => {}
         }
         if let Err(error) = task.sink.mark_onboarding_complete() {
             warn_onboarding_persist_failure(session, view, &error);
@@ -365,314 +389,297 @@ async fn run_onboarding_flow(
         return Ok(false);
     }
 
-    // The full flow (the not-ready branch): Signing in is instant when a Prime CLI token is already
-    // on disk, so users who arrive with credentials still reach the same account, provider and
-    // trace questions. A flow that aborts leaves the marker unset — the next launch retries.
-    let screen = crate::onboarding::OnboardingScreen::welcome();
-    let (mut screen, outcome) =
-        drive_onboarding_pane(view, &mut *drive, screen, None, &mut session.osc_sink).await?;
-    // The welcome binds one key: Enter starts the flow (cancel is deliberately unbound).
-    match outcome {
-        PaneOutcome::InputClosed => return Ok(false),
-        PaneOutcome::Decision(crate::onboarding::OnboardingDecision::Exit) => return Ok(true),
-        PaneOutcome::Decision(crate::onboarding::OnboardingDecision::Begin) => {}
-        PaneOutcome::Decision(
-            crate::onboarding::OnboardingDecision::Selected(_)
-            | crate::onboarding::OnboardingDecision::Cancelled
-            | crate::onboarding::OnboardingDecision::Pick(_),
-        )
-        | PaneOutcome::Flow(_) => {
-            unreachable!("the welcome screen yields Begin or Exit only")
-        }
-    }
+    // @fork-change: remove-mandatory-login | DELETE | symbols=run_onboarding_flow prime-first login and connect-more-providers flow | why=The welcome picker now lists all providers and returns to the picker after failures | ref=cbac26f88
 
     let Some(provider_auth) = task.provider_auth.clone() else {
         return Ok(false);
     };
-    let prime_row = provider_auth
-        .0
-        .login_options()
-        .await
-        .into_iter()
-        .find(|row| row.id == crate::provider_auth::PRIME_INFERENCE_PROVIDER_ID);
-    let Some(prime_row) = prime_row else {
-        return Ok(false);
-    };
-    let prime_panel = session.auth_panel_handle();
-    let prime_cancel = prime_panel.cancel_signal();
-    // The panel mounts chrome-less — the splash's heading names the step — and the panel
-    // carries the flow's cancel signal (TS: the dialog's abort signal).
-    let mut prime_dialog =
-        crate::auth_panel::AuthPanel::onboarding(format!("Login to {}", prime_row.name));
-    prime_dialog.set_cancel_signal(prime_cancel.clone());
-    screen.mount_panel(crate::onboarding_flow::OnboardingPanel::Auth {
-        panel: std::boxed::Box::new(prime_dialog),
-        heading: Some(crate::onboarding_flow::PRIME_LOGIN_HEADING.to_string()),
-    });
-    let prime_row_for_flow = prime_row.clone();
-    let prime_auth = provider_auth.clone();
-    let prime_flow = OnboardingFlowTask::spawn(
-        async move {
-            prime_auth
-                .0
-                .login_on_panel(&prime_row_for_flow, prime_panel)
-                .await
-        },
-        prime_cancel,
-    );
-    let (mut screen, outcome) = drive_onboarding_pane(
-        view,
-        &mut *drive,
-        screen,
-        Some(prime_flow),
-        &mut session.osc_sink,
-    )
-    .await?;
-    let login = match outcome {
-        PaneOutcome::InputClosed => return Ok(false),
-        PaneOutcome::Decision(crate::onboarding::OnboardingDecision::Exit) => return Ok(true),
-        PaneOutcome::Flow(result) => result.unwrap_or_else(|_| {
-            crate::provider_auth::ProviderAuthOutcome::Error(
-                "the Prime Inference login task failed".to_string(),
-            )
-        }),
-        PaneOutcome::Decision(_) => {
-            unreachable!("the login dialog yields no decisions")
-        }
-    };
-    match login {
-        crate::provider_auth::ProviderAuthOutcome::Status(message) => {
-            session.apply_auth_outcome(
-                crate::provider_auth::ProviderAuthOutcome::Status(message),
-                crate::provider_auth::PRIME_INFERENCE_PROVIDER_ID,
-                view,
-            );
-        }
-        outcome => {
-            session.apply_auth_outcome(
-                outcome,
-                crate::provider_auth::PRIME_INFERENCE_PROVIDER_ID,
-                view,
-            );
-            return Ok(false);
-        }
-    }
-
-    // Only a home with no current model (`current_model.is_none()`) applies the Prime default;
-    // see `SessionUi::apply_prime_inference_default_model`. The picker below words its prompt and
-    // continue row from the same fact.
-    let prime_default = task.current_model.is_none();
-    if prime_default {
-        session.apply_prime_inference_default_model(view).await;
-    }
-
-    // The connect-more-providers picker: the picker stays mounted between logins so several
-    // can connect in one pass, with fresh connected marks after each one.
+    let mut notice: Option<String> = None;
+    // The not-ready loop: welcome provider picker -> provider auth -> model picker, until the
+    // user completes a flow, continues without signing in, or presses Esc.
     loop {
         let rows = provider_auth.0.login_options().await;
-        // One row per provider id, never the Prime row the flow just signed in and never a
-        // service (`mcp:` integrations are services, not model providers).
         let mut seen = std::collections::HashSet::new();
         let options: Vec<crate::onboarding_flow::ProviderPickerOption> = rows
             .iter()
-            .filter(|row| {
-                row.id != crate::provider_auth::PRIME_INFERENCE_PROVIDER_ID
-                    && !row.id.starts_with("mcp:")
-            })
-            .filter(|row| seen.insert(row.id.clone()))
+            .filter(|row| !row.id.starts_with("mcp:") && seen.insert(row.id.clone()))
             .map(|row| crate::onboarding_flow::ProviderPickerOption {
                 id: row.id.clone(),
-                // A custom provider's name is user-controlled bytes (an unknown provider
-                // falls back to its id): the control scrub runs before any row renders it.
+                // A custom provider's name is user-controlled bytes: the control scrub runs before
+                // any row renders it.
                 name: crate::menu_panel::scrub_controls(&row.name),
                 connected: row.configured,
                 available: row.available,
             })
             .collect();
-        if options.is_empty() {
-            break;
+        let mut screen = crate::onboarding::OnboardingScreen::welcome(options);
+        if let Some(notice) = notice.take() {
+            screen = screen.with_notice(notice);
         }
-        screen.mount_panel(crate::onboarding_flow::OnboardingPanel::Providers(
-            crate::onboarding_flow::ProviderPicker::new(options, prime_default),
-        ));
-        let (picked_screen, outcome) =
+        let (screen, outcome) =
             drive_onboarding_pane(view, &mut *drive, screen, None, &mut session.osc_sink).await?;
-        screen = picked_screen;
         let pick = match outcome {
             PaneOutcome::InputClosed => return Ok(false),
             PaneOutcome::Decision(crate::onboarding::OnboardingDecision::Exit) => return Ok(true),
-            PaneOutcome::Decision(crate::onboarding::OnboardingDecision::Pick(
-                crate::onboarding_flow::ProviderPick::Continue
-                | crate::onboarding_flow::ProviderPick::Cancelled,
-            )) => break,
-            PaneOutcome::Decision(crate::onboarding::OnboardingDecision::Pick(
-                crate::onboarding_flow::ProviderPick::Provider(id),
-            )) => id,
+            PaneOutcome::Decision(crate::onboarding::OnboardingDecision::Pick(pick)) => pick,
             PaneOutcome::Decision(
                 crate::onboarding::OnboardingDecision::Selected(_)
-                | crate::onboarding::OnboardingDecision::Cancelled
-                | crate::onboarding::OnboardingDecision::Begin,
+                | crate::onboarding::OnboardingDecision::Cancelled,
             )
-            | PaneOutcome::Flow(_) => unreachable!("the picker yields Pick only"),
+            | PaneOutcome::Flow(_) => unreachable!("the welcome picker yields Pick only"),
         };
-        let row = rows
-            .iter()
-            .find(|row| row.id == pick)
-            .expect("the picked row came from the same options list");
-        if row.flow == crate::provider_auth::AuthFlow::ApiKeyPrompt {
-            let panel = session.auth_panel_handle();
-            let prompt_cancel = panel.cancel_signal();
-            let mut api_key_dialog =
-                crate::auth_panel::AuthPanel::onboarding(format!("Login to {}", row.name));
-            api_key_dialog.set_cancel_signal(prompt_cancel.clone());
-            screen.mount_panel(crate::onboarding_flow::OnboardingPanel::Auth {
-                panel: std::boxed::Box::new(api_key_dialog),
-                heading: None,
-            });
-            let prompt_cancel_body = prompt_cancel.clone();
-            let provider_id = row.id.clone();
-            let row = row.clone();
-            let prompt_auth = provider_auth.clone();
-            let prompt_flow = OnboardingFlowTask::spawn(
-                async move {
-                    // The submitted key stores through the composition root; a cancel is
-                    // silent. A pane exit after the submit marks the signal — the login (the
-                    // credential write) never runs once the pane is gone.
-                    match panel
-                        .paste_prompt(
-                            crate::onboarding_flow::API_KEY_PROMPT,
-                            crate::auth_panel::PastePromptTone::Text,
-                            // The field renders bullets, not the typed key: a first-run screen is
-                            // exactly the shared and recorded surface a secret must never render
-                            // on (TS renders the typed key — the port masks the secret).
-                            crate::auth_panel::PasteStyle::Masked,
-                        )
-                        .await
-                    {
-                        Some(api_key) if !prompt_cancel_body.cancelled() => {
-                            prompt_auth.0.login(&row, Some(&api_key)).await
-                        }
-                        _ => crate::provider_auth::ProviderAuthOutcome::Cancelled,
-                    }
-                },
-                prompt_cancel,
-            );
-            let (prompted_screen, outcome) = drive_onboarding_pane(
-                view,
-                &mut *drive,
-                screen,
-                Some(prompt_flow),
-                &mut session.osc_sink,
-            )
-            .await?;
-            screen = prompted_screen;
-            match outcome {
-                PaneOutcome::InputClosed => return Ok(false),
-                PaneOutcome::Decision(crate::onboarding::OnboardingDecision::Exit) => {
-                    return Ok(true);
+        match pick {
+            crate::onboarding_flow::ProviderPick::Continue => {
+                // "Continue without signing in": the permanent skip marks onboarding shown.
+                if let Err(error) = task.sink.mark_onboarding_complete() {
+                    warn_onboarding_persist_failure(session, view, &error);
                 }
-                PaneOutcome::Flow(result) => {
-                    let outcome = result.unwrap_or_else(|_| {
-                        crate::provider_auth::ProviderAuthOutcome::Error(
-                            "the provider login task failed".to_string(),
-                        )
-                    });
-                    session.apply_auth_outcome(outcome, &provider_id, view);
-                }
-                PaneOutcome::Decision(_) => {
-                    unreachable!("the key prompt dialog yields no decisions")
-                }
+                return Ok(false);
             }
-        } else {
-            // A terminal-flow row runs its panel-driven flow through the mounted auth panel — the
-            // MCP device flow, the codex subscription OAuth: the `/login` selector's panel path
-            // (the non-panel body answers the silent cancel for OAuth rows, so it would dead-end
-            // the available rows; the picker keeps the unavailable ones inert).
-            let panel = session.auth_panel_handle();
-            let service_cancel = panel.cancel_signal();
-            let mut service_dialog =
-                crate::auth_panel::AuthPanel::onboarding(format!("Login to {}", row.name));
-            service_dialog.set_cancel_signal(service_cancel.clone());
-            screen.mount_panel(crate::onboarding_flow::OnboardingPanel::Auth {
-                panel: std::boxed::Box::new(service_dialog),
-                heading: None,
-            });
-            let provider_id = row.id.clone();
-            let row = row.clone();
-            let service_auth = provider_auth.clone();
-            let provider_login = OnboardingFlowTask::spawn(
-                async move { service_auth.0.login_on_panel(&row, panel).await },
-                service_cancel,
-            );
-            let (login_screen, outcome) = drive_onboarding_pane(
-                view,
-                &mut *drive,
-                screen,
-                Some(provider_login),
-                &mut session.osc_sink,
-            )
-            .await?;
-            screen = login_screen;
-            match outcome {
-                PaneOutcome::InputClosed => return Ok(false),
-                PaneOutcome::Decision(crate::onboarding::OnboardingDecision::Exit) => {
-                    return Ok(true);
+            crate::onboarding_flow::ProviderPick::Cancelled => {
+                // Esc / Left: skip for now; the marker stays unset so the next launch shows the
+                // welcome picker again.
+                return Ok(false);
+            }
+            crate::onboarding_flow::ProviderPick::Provider(provider_id) => {
+                let Some(row) = rows.iter().find(|row| row.id == provider_id).cloned() else {
+                    continue;
+                };
+                let provider_name = crate::menu_panel::scrub_controls(&row.name);
+                match run_provider_auth(session, view, drive, &provider_auth, screen, &row).await? {
+                    ProviderAuthAttempt::Completed => {}
+                    ProviderAuthAttempt::Retry => continue,
+                    ProviderAuthAttempt::Exit => return Ok(true),
+                    ProviderAuthAttempt::InputClosed => return Ok(false),
                 }
-                PaneOutcome::Flow(result) => {
-                    let outcome = result.unwrap_or_else(|_| {
-                        crate::provider_auth::ProviderAuthOutcome::Error(
-                            "the provider login task failed".to_string(),
-                        )
-                    });
-                    session.apply_auth_outcome(outcome, &provider_id, view);
-                }
-                PaneOutcome::Decision(_) => {
-                    unreachable!("the login dialog yields no decisions")
+                let models = match session.fetch_models_for_provider(&provider_id).await {
+                    Ok(models) if !models.is_empty() => models,
+                    Ok(_) => {
+                        notice = Some(format!(
+                            "{provider_name} returned no models; pick another provider or continue without signing in."
+                        ));
+                        continue;
+                    }
+                    Err(error) => {
+                        notice = Some(format!(
+                            "The model list could not be loaded ({error}); pick a provider to try again."
+                        ));
+                        continue;
+                    }
+                };
+                let model_options: Vec<crate::onboarding_flow::ProviderPickerOption> = models
+                    .iter()
+                    .map(|model| crate::onboarding_flow::ProviderPickerOption {
+                        id: model.id.clone(),
+                        name: model.id.clone(),
+                        connected: false,
+                        available: true,
+                    })
+                    .collect();
+                let picker = crate::onboarding_flow::ProviderPicker::model_picker(model_options);
+                let screen = crate::onboarding::OnboardingScreen::with_panel(
+                    crate::onboarding_flow::OnboardingPanel::Providers(picker),
+                );
+                let (_screen, outcome) =
+                    drive_onboarding_pane(view, &mut *drive, screen, None, &mut session.osc_sink)
+                        .await?;
+                let model_pick = match outcome {
+                    PaneOutcome::InputClosed => return Ok(false),
+                    PaneOutcome::Decision(crate::onboarding::OnboardingDecision::Exit) => {
+                        return Ok(true);
+                    }
+                    PaneOutcome::Decision(crate::onboarding::OnboardingDecision::Pick(pick)) => {
+                        pick
+                    }
+                    PaneOutcome::Decision(
+                        crate::onboarding::OnboardingDecision::Selected(_)
+                        | crate::onboarding::OnboardingDecision::Cancelled,
+                    )
+                    | PaneOutcome::Flow(_) => unreachable!("the model picker yields Pick only"),
+                };
+                match model_pick {
+                    crate::onboarding_flow::ProviderPick::Continue
+                    | crate::onboarding_flow::ProviderPick::Cancelled => {
+                        // Back to the provider picker on the next loop iteration.
+                    }
+                    crate::onboarding_flow::ProviderPick::Provider(model_id) => {
+                        session
+                            .apply_model_selection(&provider_id, &model_id, view)
+                            .await;
+                        if !task.sink.agent_traces_choice_written() {
+                            match ask_trace_question(session, view, drive).await? {
+                                TraceQuestionFlow::Exit => return Ok(true),
+                                TraceQuestionFlow::InputClosed => return Ok(false),
+                                TraceQuestionFlow::Selected(index) => {
+                                    if let Err(error) =
+                                        task.sink.set_agent_traces_enabled(index == 0)
+                                    {
+                                        warn_onboarding_persist_failure(session, view, &error);
+                                    }
+                                }
+                                TraceQuestionFlow::Cancelled => {}
+                            }
+                        }
+                        if let Err(error) = task.sink.mark_onboarding_complete() {
+                            warn_onboarding_persist_failure(session, view, &error);
+                        }
+                        return Ok(false);
+                    }
                 }
             }
         }
     }
+}
 
-    // The trace question, the flow's last step — the merged question surface. A home that
-    // already carries a standing choice skips it (the operator ruling: the choice stands)
-    // while the flow still completes below — an aborted retry (the model still not ready)
-    // leaves the marker unset, so the next launch runs the sign-in again without re-asking.
-    if !task.sink.agent_traces_choice_written() {
-        screen.mount_panel(crate::onboarding_flow::OnboardingPanel::Question(
+// @fork-change: remove-mandatory-login | ADD | symbols=ask_trace_question,TraceQuestionFlow | why=Share the trace opt-in step between model-ready and provider-first branches | ref=cbac26f88
+async fn ask_trace_question(
+    session: &mut SessionUi,
+    view: &mut AgentView,
+    drive: &mut PaneDrive<'_>,
+) -> Result<TraceQuestionFlow> {
+    let screen = crate::onboarding::OnboardingScreen::with_panel(
+        crate::onboarding_flow::OnboardingPanel::Question(
             crate::onboarding_choice::OnboardingChoice::new(
                 crate::onboarding::trace_question_options(),
                 None,
                 crate::onboarding::trace_question_config(),
             ),
-        ));
-        let (_screen, outcome) =
-            drive_onboarding_pane(view, &mut *drive, screen, None, &mut session.osc_sink).await?;
-        match outcome {
-            PaneOutcome::InputClosed => return Ok(false),
-            PaneOutcome::Decision(crate::onboarding::OnboardingDecision::Exit) => return Ok(true),
-            PaneOutcome::Decision(crate::onboarding::OnboardingDecision::Selected(index)) => {
-                if let Err(error) = task.sink.set_agent_traces_enabled(index == 0) {
-                    warn_onboarding_persist_failure(session, view, &error);
+        ),
+    );
+    let (_screen, outcome) =
+        drive_onboarding_pane(view, &mut *drive, screen, None, &mut session.osc_sink).await?;
+    Ok(match outcome {
+        PaneOutcome::InputClosed => TraceQuestionFlow::InputClosed,
+        PaneOutcome::Decision(crate::onboarding::OnboardingDecision::Exit) => {
+            TraceQuestionFlow::Exit
+        }
+        PaneOutcome::Decision(crate::onboarding::OnboardingDecision::Selected(index)) => {
+            TraceQuestionFlow::Selected(index)
+        }
+        PaneOutcome::Decision(crate::onboarding::OnboardingDecision::Cancelled) => {
+            TraceQuestionFlow::Cancelled
+        }
+        PaneOutcome::Decision(crate::onboarding::OnboardingDecision::Pick(_))
+        | PaneOutcome::Flow(_) => {
+            unreachable!("the question panel yields Selected or Cancelled only")
+        }
+    })
+}
+
+/// Run one provider's auth flow (API-key paste or terminal/OAuth).
+// @fork-change: remove-mandatory-login | ADD | symbols=run_provider_auth | why=Run the selected provider's API-key or panel auth from the welcome picker | ref=cbac26f88
+async fn run_provider_auth(
+    session: &mut SessionUi,
+    view: &mut AgentView,
+    drive: &mut PaneDrive<'_>,
+    provider_auth: &crate::provider_auth::ProviderAuthCommandsHandle,
+    mut screen: crate::onboarding::OnboardingScreen,
+    row: &crate::provider_auth::ProviderRow,
+) -> Result<ProviderAuthAttempt> {
+    let provider_id = row.id.clone();
+    let outcome = if row.flow == crate::provider_auth::AuthFlow::ApiKeyPrompt {
+        let panel = session.auth_panel_handle();
+        let prompt_cancel = panel.cancel_signal();
+        let mut api_key_dialog =
+            crate::auth_panel::AuthPanel::onboarding(format!("Login to {}", row.name));
+        api_key_dialog.set_cancel_signal(prompt_cancel.clone());
+        screen.mount_panel(crate::onboarding_flow::OnboardingPanel::Auth {
+            panel: std::boxed::Box::new(api_key_dialog),
+            heading: None,
+        });
+        let prompt_cancel_body = prompt_cancel.clone();
+        let row = row.clone();
+        let prompt_auth = provider_auth.clone();
+        let prompt_flow = OnboardingFlowTask::spawn(
+            async move {
+                // The submitted key stores through the composition root; a cancel is silent. A
+                // pane exit after the submit marks the signal — the login (the credential write)
+                // never runs once the pane is gone.
+                match panel
+                    .paste_prompt(
+                        crate::onboarding_flow::API_KEY_PROMPT,
+                        crate::auth_panel::PastePromptTone::Text,
+                        // The field renders bullets, not the typed key: a first-run screen is
+                        // exactly the shared and recorded surface a secret must never render on.
+                        crate::auth_panel::PasteStyle::Masked,
+                    )
+                    .await
+                {
+                    Some(api_key) if !prompt_cancel_body.cancelled() => {
+                        prompt_auth.0.login(&row, Some(&api_key)).await
+                    }
+                    _ => crate::provider_auth::ProviderAuthOutcome::Cancelled,
                 }
+            },
+            prompt_cancel,
+        );
+        let (_screen, outcome) = drive_onboarding_pane(
+            view,
+            &mut *drive,
+            screen,
+            Some(prompt_flow),
+            &mut session.osc_sink,
+        )
+        .await?;
+        match outcome {
+            PaneOutcome::InputClosed => return Ok(ProviderAuthAttempt::InputClosed),
+            PaneOutcome::Decision(crate::onboarding::OnboardingDecision::Exit) => {
+                return Ok(ProviderAuthAttempt::Exit);
             }
-            PaneOutcome::Decision(crate::onboarding::OnboardingDecision::Cancelled) => {}
-            PaneOutcome::Decision(
-                crate::onboarding::OnboardingDecision::Begin
-                | crate::onboarding::OnboardingDecision::Pick(_),
-            )
-            | PaneOutcome::Flow(_) => {
-                unreachable!("the question panel yields Selected or Cancelled only")
+            PaneOutcome::Flow(result) => result.unwrap_or_else(|_| {
+                crate::provider_auth::ProviderAuthOutcome::Error(
+                    "the provider login task failed".to_string(),
+                )
+            }),
+            PaneOutcome::Decision(_) => unreachable!("the key prompt dialog yields no decisions"),
+        }
+    } else {
+        let panel = session.auth_panel_handle();
+        let service_cancel = panel.cancel_signal();
+        let mut service_dialog =
+            crate::auth_panel::AuthPanel::onboarding(format!("Login to {}", row.name));
+        service_dialog.set_cancel_signal(service_cancel.clone());
+        screen.mount_panel(crate::onboarding_flow::OnboardingPanel::Auth {
+            panel: std::boxed::Box::new(service_dialog),
+            heading: None,
+        });
+        let row = row.clone();
+        let service_auth = provider_auth.clone();
+        let provider_login = OnboardingFlowTask::spawn(
+            async move { service_auth.0.login_on_panel(&row, panel).await },
+            service_cancel,
+        );
+        let (_screen, outcome) = drive_onboarding_pane(
+            view,
+            &mut *drive,
+            screen,
+            Some(provider_login),
+            &mut session.osc_sink,
+        )
+        .await?;
+        match outcome {
+            PaneOutcome::InputClosed => return Ok(ProviderAuthAttempt::InputClosed),
+            PaneOutcome::Decision(crate::onboarding::OnboardingDecision::Exit) => {
+                return Ok(ProviderAuthAttempt::Exit);
             }
+            PaneOutcome::Flow(result) => result.unwrap_or_else(|_| {
+                crate::provider_auth::ProviderAuthOutcome::Error(
+                    "the provider login task failed".to_string(),
+                )
+            }),
+            PaneOutcome::Decision(_) => unreachable!("the login dialog yields no decisions"),
         }
-    }
-    // Only a completed flow whose model is ready marks onboarding seen — a flow whose
-    // sign-in left the home without a usable model stays unset and retries next launch.
-    if (task.model_ready)() {
-        if let Err(error) = task.sink.mark_onboarding_complete() {
-            warn_onboarding_persist_failure(session, view, &error);
-        }
-    }
-    Ok(false)
+    };
+    let completed = matches!(
+        outcome,
+        crate::provider_auth::ProviderAuthOutcome::Status(_)
+    );
+    session.apply_auth_outcome(outcome, &provider_id, view);
+    Ok(if completed {
+        ProviderAuthAttempt::Completed
+    } else {
+        ProviderAuthAttempt::Retry
+    })
 }
 
 /// A failed onboarding persistence write surfaces as a warning row in the session: the flow
