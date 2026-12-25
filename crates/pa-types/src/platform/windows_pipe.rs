@@ -27,7 +27,7 @@ const BUSY_RETRY_INTERVAL: Duration = Duration::from_millis(50);
 const BUSY_RETRY_DEADLINE: Duration = Duration::from_secs(10);
 
 /// A listening named-pipe endpoint. One instance waits for the next client at all times; `accept`
-/// connects that instance and has already created its replacement, so the pipe name stays
+/// creates the next listening instance before waiting on the current one, so the pipe name stays
 /// connectable - the named-pipe equivalent of a backlog.
 pub(crate) struct NamedPipeListener {
     name: String,
@@ -50,19 +50,27 @@ impl NamedPipeListener {
         })
     }
 
-    /// Hand the next client a connected server instance. The next instance is created before
-    /// waiting, so a creation failure surfaces first; two instances listen while this call waits,
-    /// keeping clients off the busy path.
+    /// Hand the next client a connected server instance. The replacement instance is created
+    /// first, and the current instance stays in the slot while its connect awaits: a cancelled
+    /// accept drops only the replacement, leaving the same connectable instance pending. On a
+    /// connect error the failed instance is replaced so a listener never retries a broken pipe.
     pub(crate) async fn accept(&self) -> io::Result<NamedPipeServer> {
         let mut pending = self.pending.lock().await;
         let next = self
             .security
             .create(&mut ServerOptions::new(), &self.name)?;
         let server = pending
-            .replace(next)
+            .as_ref()
             .expect("a listening instance is always kept ready");
-        server.connect().await?;
-        Ok(server)
+        match server.connect().await {
+            Ok(()) => Ok(pending
+                .replace(next)
+                .expect("a listening instance is always kept ready")),
+            Err(error) => {
+                pending.replace(next);
+                Err(error)
+            }
+        }
     }
 }
 
@@ -821,6 +829,37 @@ mod tests {
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
     }
 
+    /// A caller that cancels `accept` (a timeout) must leave the listener
+    /// with its one listening instance, so the next accept still pairs with
+    /// the next client instead of hanging on a stranded instance.
+    #[tokio::test]
+    async fn cancelled_accept_keeps_the_next_client_pairable() {
+        let name = pipe_name("cancelled-accept");
+        let listener = NamedPipeListener::bind(&name).expect("bind");
+        let cancelled = tokio::time::timeout(Duration::from_millis(50), listener.accept()).await;
+        assert!(cancelled.is_err(), "no client: the accept stays pending");
+        let dial = name.clone();
+        let client = tokio::spawn(async move { connect(&dial).await.expect("connect") });
+        let server = tokio::time::timeout(Duration::from_secs(3), listener.accept())
+            .await
+            .expect("accept after the cancelled one")
+            .expect("accept");
+        let client = tokio::time::timeout(Duration::from_secs(3), client)
+            .await
+            .expect("client connected")
+            .expect("client task");
+        let (mut server_read, mut server_write) = tokio::io::split(server);
+        let (mut client_read, mut client_write) = tokio::io::split(client);
+        server_write.write_all(b"ping").await.expect("write");
+        let mut buf = [0u8; 4];
+        client_read.read_exact(&mut buf).await.expect("read");
+        assert_eq!(&buf, b"ping");
+        client_write.write_all(b"pong").await.expect("write");
+        let mut buf = [0u8; 4];
+        server_read.read_exact(&mut buf).await.expect("read");
+        assert_eq!(&buf, b"pong");
+    }
+
     #[tokio::test]
     async fn pipe_roundtrip_through_public_api() {
         let path = test_pipe("async-roundtrip");
@@ -850,10 +889,18 @@ mod tests {
             .await
             .err()
             .expect("a live pipe name must not be rebindable");
-        assert!(
-            error.to_string().to_lowercase().contains("denied"),
-            "first-instance conflict, got: {error}"
-        );
+        // A locale renders ERROR_ACCESS_DENIED in its own language; the code
+        // (os error 5) is the portable shape of the conflict.
+        let os_code = error
+            .downcast_ref::<std::io::Error>()
+            .and_then(std::io::Error::raw_os_error)
+            .or_else(|| {
+                let source: Option<&(dyn std::error::Error + 'static)> = error.source();
+                source
+                    .and_then(|source| source.downcast_ref::<std::io::Error>())
+                    .and_then(std::io::Error::raw_os_error)
+            });
+        assert_eq!(os_code, Some(5), "first-instance conflict, got: {error}");
     }
 
     #[test]

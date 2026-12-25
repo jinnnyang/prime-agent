@@ -253,6 +253,12 @@ fn daemon_attached_command(
         .arg("--daemon-socket")
         .arg(socket)
         .env("HOME", home)
+        .env_remove("PRIME_AGENT_CODING_AGENT_DIR")
+        .env_remove("PRIME_AGENT_SESSION_DIR")
+        .env(
+            "PRIME_AGENT_KERNEL_VENV",
+            concat!(env!("CARGO_TARGET_TMPDIR"), "/acp-e2e-kernel-venv"),
+        )
         .env("PRIME_AGENT_FAUX_SCRIPT", home.join("worker-script.json"))
         .env(
             pa_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
@@ -284,6 +290,9 @@ fn worker_descriptor(home: &std::path::Path) -> Value {
 
 impl Drop for AcpChild {
     fn drop(&mut self) {
+        // Shut the daemon down first: until it exits, it holds the pipes whose EOF the
+        // stderr read below waits for.
+        shutdown_sandboxed_daemon(&self.socket);
         let _ = self.child.kill();
         let _ = self.child.wait();
         if let Some(mut stderr) = self.spawn_stderr.take() {
@@ -294,7 +303,6 @@ impl Drop for AcpChild {
                 eprintln!("ACP child stderr: {text}");
             }
         }
-        shutdown_sandboxed_daemon(&self.socket);
     }
 }
 
@@ -491,15 +499,20 @@ fn acp_cwd_mismatch_is_reported_not_adopted() {
     let mut client = AcpChild::spawn(&["--mode", "acp", "--no-session"], &script);
     let init = client.request("initialize", &initialize_params());
     let _ = client.wait_response(init, TIMEOUT);
-    let new = client.request("session/new", &json!({ "cwd": "/tmp", "mcpServers": [] }));
+    let requested = std::env::temp_dir().join("pa-cwd-mismatch-requested");
+    let requested = requested.to_string_lossy();
+    let new = client.request(
+        "session/new",
+        &json!({ "cwd": requested, "mcpServers": [] }),
+    );
     let (new_response, _) = client.wait_response(new, TIMEOUT);
     let meta = &new_response["result"]["_meta"]["ai.primeintellect.prime-agent"]["cwd"];
-    assert_eq!(meta["requested"], "/tmp");
+    assert_eq!(meta["requested"], json!(requested));
     // The actual cwd is the temp dir the client runs in; only the mismatch shape is asserted here
     // (the value is tempdir-random).
     assert!(meta["actual"]
         .as_str()
-        .is_some_and(|actual| actual.starts_with(std::path::MAIN_SEPARATOR)));
+        .is_some_and(|actual| std::path::Path::new(actual).is_absolute()));
 }
 
 #[test]
@@ -866,6 +879,9 @@ fn acp_daemon_attached_eof_teardown_clears_the_connection_mcp_servers() {
     );
 }
 
+// Unix-only: the daemon endpoint on Windows is a named pipe, which a regular file at the
+// socket path does not block, so the daemon starts and the premise of the test does not hold.
+#[cfg(unix)]
 #[test]
 fn acp_mode_daemon_unreachable_exits_1_without_fallback() {
     let home = tempfile::TempDir::new().unwrap();

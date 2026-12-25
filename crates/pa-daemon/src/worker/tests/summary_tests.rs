@@ -347,6 +347,7 @@ fn live_summary_usage_is_the_catalog_fold() {
     ];
     std::fs::write(&path, format!("{}\n", lines.join("\n"))).unwrap();
     let store = crate::session_store::SessionFile::open_windowed(&path).unwrap();
+    #[cfg(unix)]
     assert!(
         store.window.is_some(),
         "the fixture must serve a windowed open"

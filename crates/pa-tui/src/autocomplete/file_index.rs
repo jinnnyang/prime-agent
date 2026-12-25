@@ -407,6 +407,7 @@ fn plan_batch(
     }
     let mut rels: BTreeSet<String> = BTreeSet::new();
     let mut replaced: BTreeSet<String> = BTreeSet::new();
+    let mut created_or_removed: BTreeSet<String> = BTreeSet::new();
     for event in batch.iter().flatten() {
         if event.need_rescan() {
             return Update::Rebuild;
@@ -446,16 +447,29 @@ fn plan_batch(
             ) {
                 replaced.insert(rel.clone());
             }
+            // Presence changes, including a rename that moves a repository
+            // boundary into place, decide the boundary. A Windows-style
+            // directory Modify(Any) noise event does not.
+            if matches!(
+                event.kind,
+                notify::EventKind::Create(_)
+                    | notify::EventKind::Remove(_)
+                    | notify::EventKind::Modify(notify::event::ModifyKind::Name(_))
+            ) {
+                created_or_removed.insert(rel.clone());
+            }
             rels.insert(rel);
         }
     }
     // Creating/removing a repository boundary changes whether gitignore
     // applies. A worktree's .git file may also change its gitdir pointer.
-    // Directory metadata alone does not change the boundary, and ordinary
-    // Git activity can emit those events. Check before pruning .git contents.
+    // Directory metadata does not change the boundary: Windows emits
+    // Modify(Any) on the .git directory from ordinary enumeration noise and
+    // ordinary Git activity can emit those events. Check before pruning .git
+    // contents.
     if rels.iter().any(|rel| {
         rel.rsplit('/').next() == Some(GIT_DIR)
-            && (replaced.contains(rel) || base.join(rel).is_file())
+            && (created_or_removed.contains(rel) || base.join(rel).is_file())
     }) {
         return Update::Rebuild;
     }
@@ -929,6 +943,21 @@ mod freshness_tests {
             "ordinary Git directory metadata must not rebuild the index"
         );
         assert_matches_live_walk(&state, base);
+    }
+
+    #[test]
+    fn git_directory_rename_into_place_refreshes_ignore_rules() {
+        let outer = tempfile::tempdir().expect("tempdir");
+        let base = outer.path();
+        std::fs::create_dir(base.join(".git")).expect("git init");
+        let mut state = snapshot(base);
+        let event = Event::new(notify::EventKind::Modify(ModifyKind::Name(RenameMode::To)))
+            .add_path(base.join(".git"));
+        apply_batch(&mut state, &[Ok(event)], base);
+        assert!(
+            matches!(state, IndexState::Unbuilt),
+            "a repository boundary renamed into place must rebuild the index"
+        );
     }
 
     #[test]

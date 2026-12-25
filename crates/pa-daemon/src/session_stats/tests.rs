@@ -253,7 +253,9 @@ fn aborted_assistant_usage_is_skipped() {
 /// The compaction boundary against the windowed reader: the windowed store
 /// never loads the pre-cut ancestry and must still report the same numbers
 /// as the full store — the kept region's counts and the whole branch's spend,
-/// the billed rows on both sides of the cut included.
+/// the billed rows on both sides of the cut included. Unix-only: the windowed
+/// reader falls back to the full store on Windows.
+#[cfg(unix)]
 #[test]
 fn compaction_boundary_serves_the_windowed_reader() {
     let dir = tempfile::TempDir::new().unwrap();

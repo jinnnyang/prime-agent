@@ -162,6 +162,7 @@ mod resume_settings_tests {
                     }
                 );
                 assert_eq!(*capture.tier.lock().unwrap(), None);
+                #[cfg(unix)]
                 assert!(worker
                     .core
                     .lock()
@@ -218,6 +219,7 @@ mod resume_settings_tests {
         assert!(response.success, "{response:?}");
         {
             let core = worker.core.lock().unwrap();
+            #[cfg(unix)]
             assert!(core.store.as_ref().unwrap().window.is_some());
             assert_eq!(core.service_tier, Some(pa_types::ai::ServiceTier::Default));
         }

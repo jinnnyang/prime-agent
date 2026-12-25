@@ -171,6 +171,12 @@ async fn wait_for_socket_gone(socket_path: &Path) -> bool {
 /// Spawn a detached supervisor on `socket_path` (the child outlives this
 /// CLI).
 fn spawn_supervisor_detached(socket_path: &Path, spawn_cwd: &Path, exe: &Path) -> Result<()> {
+    // Every launch mode reaches the daemon through here: clear the inherit
+    // flag on this process's standard handles so the long-lived supervisor
+    // never holds a client's stdio pipes open after the client exits.
+    #[cfg(windows)]
+    pa_core::platform::process::keep_standard_handles_from_children()
+        .context("clear standard handle inheritance before spawning the daemon")?;
     let mut command = Command::new(exe);
     command
         .args(["--mode", "daemon", "--daemon-socket"])

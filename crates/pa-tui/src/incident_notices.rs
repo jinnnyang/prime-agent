@@ -301,7 +301,7 @@ fn read_incident_log_lines(
 ) -> Option<IncidentLogChunk> {
     let mut file = std::fs::File::open(log_path).ok()?;
     let stats = file.metadata().ok()?;
-    let file_id = file_identity(&stats);
+    let file_id = file_identity(&file, &stats);
     let rotated =
         previous_file_id.is_some_and(|id| file_id.as_deref().is_some_and(|current| current != id));
     let retailed = previous_offset.is_none()
@@ -386,19 +386,14 @@ fn read_incident_log_lines(
     })
 }
 
-/// The filesystem identity of the log: `dev:ino` on Unix (a rotation
-/// changes the inode). Rust's std has no dev/ino on other platforms, and
-/// keying on size + mtime instead would flip the identity on every append
-/// — re-tailing consumed bytes into phantom update restarts.
-#[cfg(unix)]
-fn file_identity(stats: &std::fs::Metadata) -> Option<String> {
-    use std::os::unix::fs::MetadataExt;
-    Some(format!("{}:{}", stats.dev(), stats.ino()))
-}
-
-#[cfg(not(unix))]
-fn file_identity(_stats: &std::fs::Metadata) -> Option<String> {
-    None
+/// The open handle's identity, keyed as `volume:inode` on every platform:
+/// unix `st_dev:st_ino`, Windows NTFS volume serial + 128-bit file id,
+/// answered by `pa-types`' platform wall. The cheaper metadata copies
+/// (creation time on Windows) cannot be trusted: NTFS "file tunneling"
+/// reassigns a recreated path's creation time within the tunneling window,
+/// which would read a rotation as the same generation.
+fn file_identity(file: &std::fs::File, _stats: &std::fs::Metadata) -> Option<String> {
+    pa_types::platform::file_id_from_file(file).map(|id| id.to_string())
 }
 
 /// Keep windowed entries in stable time order across polls: new entries

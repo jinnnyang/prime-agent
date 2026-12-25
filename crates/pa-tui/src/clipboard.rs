@@ -223,9 +223,12 @@ const HELPER_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(5_0
 /// The bounded wait's poll cadence.
 const PIPE_POLL: Duration = Duration::from_millis(20);
 
-/// Run `program` with `text` on its stdin: a helper that does not finish
-/// inside the cap is killed and reported as a failed copy.
+/// Run `program` with `text` on its stdin (UTF-8 bytes): a helper that does
+/// not finish inside the cap is killed and reported as a failed copy.
 fn pipe_to(program: &str, args: &[&str], text: &str) -> bool {
+    // The writer thread takes the payload by value: it outlives this call's
+    // borrow of `text`.
+    let payload = text.as_bytes().to_vec();
     let Ok(mut child) = Command::new(program)
         .args(args)
         .stdin(Stdio::piped())
@@ -240,7 +243,6 @@ fn pipe_to(program: &str, args: &[&str], text: &str) -> bool {
     // cannot hang the input loop.
     let write_result = {
         let stdin = child.stdin.take();
-        let payload = text.as_bytes().to_vec();
         let (tx, rx) = std::sync::mpsc::channel::<bool>();
         std::thread::spawn(move || {
             let _ = tx.send(stdin.is_some_and(|mut stdin| stdin.write_all(&payload).is_ok()));
@@ -311,6 +313,19 @@ fn copy_to_x11(text: &str) -> bool {
         || pipe_to("xsel", &["--clipboard", "--input"], text)
 }
 
+/// The Windows copy: the native `CF_UNICODETEXT` write behind pa-types'
+/// user32/kernel32 wall (UTF-16 code units directly, no console code page
+/// and no BOM), so a copy never spawns a helper process on the input loop.
+#[cfg(windows)]
+fn copy_to_clipboard_windows(text: &str) -> bool {
+    pa_types::platform::set_clipboard_text(text)
+}
+
+#[cfg(not(windows))]
+fn copy_to_clipboard_windows(_text: &str) -> bool {
+    false
+}
+
 /// Copy text using a local platform tool or request delivery via the terminal.
 /// A terminal request has no acknowledgement from the local clipboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -345,6 +360,9 @@ fn tmux_clipboard_blocked(carriable: bool, blocks: impl FnOnce() -> bool) -> Opt
 }
 
 fn copy_with_env(text: &str, sink: &mut OscSink, env: &Env) -> Result<CopyOutcome, String> {
+    // A leading BOM is never copy content: it would otherwise ride into the
+    // clipboard (or the OSC 52 payload), surviving UTF-8 decoding as U+FEFF.
+    let text = text.trim_start_matches('\u{FEFF}');
     let remote = is_remote_session(env);
     // The cap gate is a length check, not the encoding: the local
     // helpers below take the raw payload, and only an OSC 52 write
@@ -357,7 +375,7 @@ fn copy_with_env(text: &str, sink: &mut OscSink, env: &Env) -> Result<CopyOutcom
     } else {
         match std::env::consts::OS {
             "macos" => pipe_to("pbcopy", &[], text),
-            "windows" => pipe_to("clip", &[], text),
+            "windows" => copy_to_clipboard_windows(text),
             _ => copy_on_linux(text, env),
         }
     };
@@ -412,6 +430,26 @@ mod tests {
         let result = copy_with_env(&big, &mut sink, &plain_env());
         assert_eq!(result, Err("Failed to copy to clipboard".to_string()));
         assert!(matches!(sink, OscSink::Buffer(buffer) if buffer.is_empty()));
+    }
+
+    #[test]
+    fn every_leading_bom_never_reaches_the_clipboard() {
+        use base64::Engine;
+        let mut sink = OscSink::Buffer(Vec::new());
+        let result = copy_with_env("\u{FEFF}\u{FEFF}\u{FEFF}dir", &mut sink, &plain_env());
+        assert_eq!(result, Ok(CopyOutcome::Requested));
+        let OscSink::Buffer(bytes) = sink else {
+            panic!("the buffer sink stays a buffer");
+        };
+        let sequence = String::from_utf8(bytes).expect("an OSC 52 sequence is ASCII");
+        let encoded = sequence
+            .strip_prefix("\x1b]52;c;")
+            .and_then(|rest| rest.strip_suffix('\x07'))
+            .expect("the OSC 52 frame wraps the payload");
+        let copied = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .expect("the payload is base64");
+        assert_eq!(copied, b"dir");
     }
 
     #[test]
@@ -524,5 +562,67 @@ mod tests {
             }
             OscSink::Stdout => panic!("the buffer sink captured nothing"),
         }
+    }
+
+    /// The clipboard's plain text as base64 (UTF-8), `None` when it holds
+    /// none: the probe's save/restore rides the base64 so the round trip
+    /// cannot pick up a console code page (#21).
+    #[cfg(windows)]
+    fn clipboard_text_base64() -> Option<String> {
+        let output = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "$c = Get-Clipboard -Raw; \
+                 if ($null -ne $c) { [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($c)) }",
+            ])
+            .stdin(Stdio::null())
+            .output()
+            .expect("powershell starts");
+        let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        (output.status.success() && !text.is_empty()).then_some(text)
+    }
+
+    /// The Windows copy round trip on the real clipboard: the probe lands
+    /// exactly, with no leading U+FEFF. This touches the user's clipboard
+    /// (plain-text restore is best-effort; other formats are not preserved),
+    /// so it is opt-in with `--ignored` rather than part of the default suite.
+    #[test]
+    #[ignore = "touches the real user clipboard; run with --ignored"]
+    #[cfg(windows)]
+    fn the_windows_copy_lands_on_the_real_clipboard_bom_free() {
+        use base64::Engine;
+        const PROBE: &str = "prime-agent clipboard probe 评审";
+        let from_base64 = |encoded: String, what: &str| {
+            String::from_utf8(
+                base64::engine::general_purpose::STANDARD
+                    .decode(encoded)
+                    .unwrap_or_else(|error| panic!("{what} is base64: {error}")),
+            )
+            .unwrap_or_else(|error| panic!("{what} is UTF-8: {error}"))
+        };
+
+        let prior =
+            clipboard_text_base64().map(|encoded| from_base64(encoded, "the saved clipboard"));
+
+        let result = copy_with_env(PROBE, &mut OscSink::Stdout, &plain_env());
+        let observed = clipboard_text_base64();
+
+        if let Some(text) = prior {
+            let _ = copy_with_env(&text, &mut OscSink::Stdout, &plain_env());
+        }
+
+        assert_eq!(
+            result,
+            Ok(CopyOutcome::Confirmed),
+            "the local helper confirmed the write"
+        );
+        let observed = observed.map(|encoded| from_base64(encoded, "the observed clipboard"));
+        assert_eq!(
+            observed.as_deref(),
+            Some(PROBE),
+            "the clipboard carries the probe exactly; a BOM-injecting copy reads \\u{{FEFF}} + probe"
+        );
     }
 }
