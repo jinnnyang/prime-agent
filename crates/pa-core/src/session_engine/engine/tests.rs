@@ -1361,6 +1361,7 @@ async fn forked_sessions_keep_system_prompt_prefix_identical_and_surface_active_
                 cell_wake: None,
                 on_background_cell: None,
                 on_late_sent_agent_message: None,
+                board_post_hook: None,
                 semantic_edges: None,
                 cron_store: None,
                 queued_steering_probe: None,
