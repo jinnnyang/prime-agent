@@ -1,5 +1,6 @@
 //! Model subsystem: resolver and Prime Inference private models.
 
+pub use allowlist::{model_allowed, ModelAllowlistRefusal};
 pub use registry::{
     ModelRegistry, ProviderRequestConfig, ResolvedRequestAuth, SetModelSelectionError,
 };
@@ -12,6 +13,7 @@ pub use catalog_chain::{
 /// through pa-core, so the trigger rides this re-export).
 pub use pa_models::{CatalogRefreshReport, RefreshTrigger};
 
+pub mod allowlist;
 pub(crate) mod catalog_chain;
 pub(crate) mod custom;
 pub mod image_model_routing;

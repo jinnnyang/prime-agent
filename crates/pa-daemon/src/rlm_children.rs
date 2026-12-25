@@ -448,6 +448,9 @@ struct SupervisorChildSessionsInner {
     /// and once per close walk, so a barrier parked behind descendant
     /// work re-reads the registry when the descendants settle.
     settle_notify: tokio::sync::Notify,
+    /// The model-allowlist refusal telemetry: `spawn`/`create_session`
+    /// refusals emit through the engine's shared lazily-built client.
+    model_refusal_telemetry: std::sync::Arc<crate::model_allowlist::ModelRefusalTelemetry>,
     /// The delete notification hook: a deleted child must leave the cached
     /// `/context` children immediately, not wait for the next refresh.
     delete_notifier: std::sync::Mutex<Option<DeleteNotifier>>,
@@ -631,11 +634,11 @@ impl SupervisorChildSessions {
     /// config to the message controllers) and rides the registry from the
     /// start: a roster read that joins the children's live summaries
     /// authenticates with it.
-    #[must_use]
     pub fn new(
         link: Arc<SupervisorLink>,
         agent_dir: PathBuf,
         parent_active_session_id: String,
+        model_refusal_telemetry: std::sync::Arc<crate::model_allowlist::ModelRefusalTelemetry>,
         worker_token: String,
     ) -> Self {
         let children = Arc::new(Mutex::new(Vec::new()));
@@ -667,6 +670,7 @@ impl SupervisorChildSessions {
                 running: tokio::sync::watch::Sender::new(false),
                 active_count: std::sync::atomic::AtomicUsize::new(0),
                 settle_notify: tokio::sync::Notify::new(),
+                model_refusal_telemetry,
                 delete_notifier: std::sync::Mutex::new(None),
                 child_update_sink: std::sync::Mutex::new(None),
                 semantic_edges: std::sync::Mutex::new(None),

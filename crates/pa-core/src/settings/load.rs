@@ -53,6 +53,7 @@ const KNOWN_FIELDS: &[&str] = &[
     "enableBuiltinSkills",
     "terminal",
     "images",
+    "allowedModels",
     "treeFilterMode",
     "chatDetail",
     "thinkingBudgets",
@@ -181,23 +182,29 @@ mod tests {
     }
 
     #[test]
-    fn removed_model_filter_keys_load_gracefully() {
+    fn model_allowlist_loads_and_wrong_typed_value_is_unset() {
         let value: Value = serde_json::json!({
             "allowedModels": ["prime-inference/*"],
             "modelCatalog": { "allow": ["prime-inference/*"], "deny": ["*"] },
             "theme": "prime",
         });
         let settings = from_value_lenient(&value);
-        assert_eq!(settings.theme.as_deref(), Some("prime"));
         assert_eq!(
-            settings.extra.get("allowedModels"),
-            Some(&serde_json::json!(["prime-inference/*"])),
-            "the dead key is preserved untouched in extra, never parsed"
+            settings.allowed_models,
+            Some(vec!["prime-inference/*".to_string()])
         );
+        assert_eq!(settings.theme.as_deref(), Some("prime"));
         assert_eq!(
             settings.extra.get("modelCatalog"),
             Some(&serde_json::json!({ "allow": ["prime-inference/*"], "deny": ["*"] })),
+            "the removed catalog filter key remains untouched in extra"
         );
+        assert!(!settings.extra.contains_key("allowedModels"));
+
+        let wrong = serde_json::json!({ "allowedModels": "not-an-array" });
+        let settings = from_value_lenient(&wrong);
+        assert_eq!(settings.allowed_models, None);
+        assert!(!settings.extra.contains_key("allowedModels"));
     }
 
     #[test]

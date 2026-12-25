@@ -31,6 +31,10 @@ pub struct SettingsManager {
     merged: Settings,
     runtime_overrides: Settings,
     errors: Vec<SettingsError>,
+    /// The raw global document (parsed JSON before the lenient load): the allowlist
+    /// gate distinguishes an ABSENT `allowedModels` key (unrestricted) from a
+    /// PRESENT-but-malformed one (fails closed); typed `Settings` drops both to `None`.
+    global_raw: Option<serde_json::Value>,
     /// Load failures per scope; a scope whose file failed to load is never written back.
     global_load_error: Option<String>,
     project_load_error: Option<String>,
@@ -39,7 +43,7 @@ pub struct SettingsManager {
 impl SettingsManager {
     pub fn from_storage(storage: Arc<dyn SettingsStorage>) -> Self {
         let mut errors = Vec::new();
-        let (global, _, global_load_error) =
+        let (global, global_raw, global_load_error) =
             load_scope(storage.as_ref(), SettingsScope::Global, &mut errors);
         let (project, project_raw, project_load_error) =
             load_scope(storage.as_ref(), SettingsScope::Project, &mut errors);
@@ -52,6 +56,7 @@ impl SettingsManager {
             project_raw,
             merged,
             runtime_overrides: Settings::default(),
+            global_raw,
             errors,
             global_load_error,
             project_load_error,
@@ -104,6 +109,13 @@ impl SettingsManager {
         &self.global
     }
 
+    /// The raw global document (post-migration, pre-lenient-load value);
+    /// `None` when the scope has no document or it failed to parse.
+    #[must_use]
+    pub fn global_raw(&self) -> Option<&serde_json::Value> {
+        self.global_raw.as_ref()
+    }
+
     #[must_use]
     pub fn project_settings(&self) -> &Settings {
         &self.project
@@ -139,7 +151,7 @@ impl SettingsManager {
     /// the manager instead.
     pub fn reload(&mut self) -> Result<()> {
         let mut errors = std::mem::take(&mut self.errors);
-        let (global, _, global_load_error) =
+        let (global, global_raw, global_load_error) =
             load_scope(self.storage.as_ref(), SettingsScope::Global, &mut errors);
         let (project, project_raw, project_load_error) =
             load_scope(self.storage.as_ref(), SettingsScope::Project, &mut errors);
@@ -147,6 +159,7 @@ impl SettingsManager {
         self.pending_global_fields.clear();
         self.project = project;
         self.project_raw = project_raw;
+        self.global_raw = global_raw;
         self.global_load_error = global_load_error;
         self.project_load_error = project_load_error;
         self.errors = errors;
@@ -601,6 +614,21 @@ impl SettingsManager {
             .filter(|m| !m.is_empty())
     }
 
+    /// The daemon-level model allowlist (settings `allowedModels`), enforced at every
+    /// daemon model resolution — a model outside fails loudly, never a fallback.
+    /// Rust-only guardrail; `None` is unrestricted; global scope only, so a project
+    /// cannot weaken a box-level pin; a list that trims to empty behaves as unset.
+    #[must_use]
+    pub fn get_allowed_models(&self) -> Option<Vec<String>> {
+        let patterns = self.global.allowed_models.as_ref()?;
+        let patterns: Vec<String> = patterns
+            .iter()
+            .map(|pattern| pattern.trim().to_string())
+            .filter(|pattern| !pattern.is_empty())
+            .collect();
+        (!patterns.is_empty()).then_some(patterns)
+    }
+
     /// The persisted default a fresh session starts from; the stored
     /// string is the same vocabulary `get_default_service_tier` parses.
     ///
@@ -998,6 +1026,7 @@ impl SettingsManager {
         }
         let snapshot = serde_json::to_value(&self.global)?;
         let mut failure = None;
+        let mut saved = None;
         self.storage
             .with_lock(SettingsScope::Global, &mut |current| {
                 let result = (|| -> Result<String> {
@@ -1027,6 +1056,7 @@ impl SettingsManager {
                     }
                     let value = serde_json::Value::Object(document);
                     let content = serde_json::to_string_pretty(&value)?;
+                    saved = Some(value);
                     Ok(content)
                 })();
                 match result {
@@ -1040,6 +1070,7 @@ impl SettingsManager {
         if let Some(error) = failure {
             return Err(error);
         }
+        self.global_raw = saved;
         self.pending_global_fields.clear();
         Ok(())
     }

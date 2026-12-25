@@ -46,11 +46,17 @@ impl AgentSessionEngine {
                 .map(|link_config| link_config.socket_path.clone())
                 .unwrap_or_default(),
         ));
+        let model_refusal_telemetry =
+            std::sync::Arc::new(crate::model_allowlist::ModelRefusalTelemetry::new(
+                config.agent_dir.clone(),
+                config.telemetry_disabled == Some(true),
+            ));
         let children = config.supervisor_link.as_ref().map(|link_config| {
             Arc::new(SupervisorChildSessions::new(
                 Arc::clone(&link),
                 config.agent_dir.clone(),
                 link_config.active_session_id.clone(),
+                std::sync::Arc::clone(&model_refusal_telemetry),
                 link_config.worker_token.clone(),
             ))
         });
@@ -210,6 +216,7 @@ impl AgentSessionEngine {
             compaction_summary_sink: std::sync::Mutex::new(None),
             progress_note_emit: std::sync::Mutex::new(None),
             roster_push_hook: std::sync::Mutex::new(None),
+            model_refusal_telemetry,
             semantic_identity: std::sync::Mutex::new(None),
         };
         if engine.current_selection().api_key.is_some() {
@@ -917,6 +924,22 @@ impl AgentSessionEngine {
         self.selection.read().expect("model selection lock").clone()
     }
 
+    fn board_post_hook(&self) -> Option<pa_core::session_engine::swarm_board::BoardPostHook> {
+        let config = self.config.supervisor_link.as_ref()?;
+        let controller = Arc::new(LinkAgentMessageController::new(
+            Arc::clone(&self.link),
+            config.active_session_id.clone(),
+            config.worker_token.clone(),
+            Arc::clone(&self.own_summary),
+            self.children.clone(),
+        ));
+        Some(crate::board_mentions::worker_board_post_hook(
+            controller,
+            Arc::clone(&self.own_summary),
+            config.active_session_id.clone(),
+        ))
+    }
+
     /// Kernel host-request handlers for messaging and observation,
     /// routed through the supervisor link. `None` outside a daemon worker.
     fn extra_host_handlers(&self) -> Option<HostRequestHandlers> {
@@ -1245,6 +1268,7 @@ impl AgentSessionEngine {
             inbox: Some(inbox),
             usage_store,
             progress_note_emit,
+            board_post_hook: self.board_post_hook(),
             rlm_depth: Some(self.rlm_depth.load(std::sync::atomic::Ordering::Relaxed)),
             factory_child: self
                 .factory_child

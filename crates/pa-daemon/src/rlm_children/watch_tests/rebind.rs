@@ -92,6 +92,10 @@ async fn superseded_child_rebinds_active_session_id_and_suppresses_spurious_no_r
         Arc::new(SupervisorLink::new(sock.clone())),
         tmp.path().join("agent"),
         "parent-active".to_string(),
+        std::sync::Arc::new(crate::model_allowlist::ModelRefusalTelemetry::new(
+            tmp.path().join("agent"),
+            true,
+        )),
         String::new(),
     );
     let child_dir = tmp.path().join("child-dir");
