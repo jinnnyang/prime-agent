@@ -7,7 +7,7 @@ This fork is a single-maintainer derivative of Prime Agent. It keeps a small set
 - Upstream `main` is the source of truth and is never edited in this fork.
 - The `upstream` branch mirrors upstream `main` and is only fast-forwarded.
 - `main` is rebuilt from the current `upstream` tip plus the active feature branches, so it always contains upstream history and never copies upstream commits as new commits.
-- `refactor/plan-docs` stores the fork's positioning and the context documents for individual feature branches.
+- `refactor/plan-docs` is a temporary shared branch for designing the restructure; it is archived once `main` is rebuilt, and every feature branch carries its own context document.
 - Each feature branch owns one cohesive behavior change, is based on `upstream`, and is rebased whenever upstream moves.
 
 ## Branch map
@@ -65,6 +65,19 @@ Use `docs/fork/branches/_template.md` as the starting point. Keep the branch lis
 2. Rebase each feature branch onto the new `upstream` tip.
 3. Rebuild the integration branch from `upstream` and merge feature branches in their documented order.
 4. Update the relevant context documents, then run verification and replace `main`.
+
+### Weekly automatic rebase
+
+The rebase step is automated once a week (a scheduled workflow plus manual dispatch), so a routine upstream move does not need hand rebasing; a conflict stops the run and leaves the rest to a human.
+
+- Trigger: one weekly schedule and `workflow_dispatch` only. The sync job itself pushes `upstream`, so it must not subscribe to `upstream` pushes — a push-triggered sync would re-trigger itself.
+- Token: a GitHub App installation token with `contents: write`, never `GITHUB_TOKEN`: pushes made with `GITHUB_TOKEN` fire no `pull_request` synchronize events, so PR checks would not rerun after a rebase.
+- Order and membership: the branch-map order is the rebase order, and only branches listed there are touched. `refactor/*`, `backup-*`, and WIP branches are never rebased.
+- Loop: fast-forward `upstream` to the upstream `main` tip; for each listed branch in order, `git rebase --onto <new parent> <old parent> <branch>` (`upstream` for a root branch, the recorded parent for a stacked one) and `git push --force-with-lease origin <branch>`. Feature branches stay linear (no merge commits) so a rebase is a clean replay.
+- Conflict: abort the rebase, leave the remote branch untouched, record the branch and the conflicted files, stop the loop (a stacked branch below a failed parent is skipped), and open an issue labeled `fork-sync-conflict` naming the branch, the conflicted files, and the local commands to reproduce. A partially resolved rebase is never pushed.
+- Rebuild: `main` is rebuilt from `upstream` plus the listed branches only when every rebase succeeded; otherwise `main` stays on its last green state. Every push to `main` refires `ci`, `continuous`, and `nightly`, which is expected.
+- The command sequence lives in a checked-in script with a dry-run mode, so the weekly workflow and a local run execute the same steps.
+- Merge the CI/infrastructure baseline (`publish-fork-releases`) into `main` before the other feature PRs: `pull_request` workflows run the workflow files from the merge ref (base `main` plus the PR), while `pull_request_target` workflows run the base-branch file. Fork CI customizations only reach PR runs once they are on `main`.
 
 ## Rebuild accounting
 
