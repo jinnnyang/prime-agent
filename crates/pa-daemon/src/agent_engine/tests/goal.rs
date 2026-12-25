@@ -1507,6 +1507,9 @@ fn active_goal_survives_an_abort_that_lands_before_the_provider_stream() {
     assert_eq!(after["status"], json!("active"), "state: {after:?}");
 }
 
+// The windowed store is unix-only (inode-anchored certificates); Windows
+// always serves the full reader, so the window classes cannot be exercised.
+#[cfg(unix)]
 #[test]
 fn shared_window_goal_seed_matches_persisted_goal_state() {
     let header = || {

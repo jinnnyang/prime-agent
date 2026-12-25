@@ -23,7 +23,10 @@ mod info_tests;
 #[path = "session_store_stream_tests.rs"]
 mod stream_tests;
 
-#[cfg(test)]
+// The windowed store is unix-only: `open_windowed` short-circuits to the full
+// reader elsewhere because the generation certificate anchors on unix inode
+// identity, so every test in this battery asserts a window Windows cannot open.
+#[cfg(all(test, unix))]
 #[path = "session_store_window_tests.rs"]
 mod window_tests;
 

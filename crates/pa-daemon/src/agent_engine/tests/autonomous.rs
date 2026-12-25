@@ -73,9 +73,11 @@ fn autonomous_limit_stops_the_run_without_a_row() {
 fn autonomous_gate_pass_and_failure_drive_the_loop() {
     // The gate passes only on its second run (a counter file in the cwd).
     let dir = tempfile::TempDir::new().unwrap();
+    // Quote the path with forward slashes: the gate runs through Git Bash
+    // on Windows, where an unquoted backslash path loses its separators.
+    let dir_path = dir.path().display().to_string().replace('\\', "/");
     let gate = format!(
-        "n=$(cat {0}/cnt 2>/dev/null || echo 0); echo $((n+1)) > {0}/cnt; [ $n -ge 1 ]",
-        dir.path().display()
+        "n=$(cat '{dir_path}/cnt' 2>/dev/null || echo 0); echo $((n+1)) > '{dir_path}/cnt'; [ $n -ge 1 ]"
     );
     let engine = std::sync::Arc::new(
         AgentSessionEngine::new(AgentEngineConfig {
