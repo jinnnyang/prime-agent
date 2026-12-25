@@ -1,8 +1,16 @@
 # <branch-name>
 
+## Status
+
+<!-- planned, active, or candidate; include the baseline or issue reference. -->
+
 ## Purpose
 
 <!-- One sentence describing the behavior or policy this branch delivers. -->
+
+## Related issues
+
+- <!-- Issue numbers and short scope; remove this section when none apply. -->
 
 ## Behavior contract
 
@@ -34,3 +42,7 @@
 - Upstream touchpoints:
 - Known conflict areas:
 - Last reviewed upstream commit:
+
+## Initial source commits
+
+- <!-- Optional: short hashes and subjects while extracting a branch from existing history. -->
