@@ -1,0 +1,1 @@
+- Added a Docker sandbox launcher that runs Prime Agent in a persistent, non-root container with explicit mounts and per-call environment forwarding.
