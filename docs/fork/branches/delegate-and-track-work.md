@@ -32,7 +32,8 @@ Make the agent verify subagent capability boundaries, delegate independent work,
 - Docker checks: Run Docker workspace tests for any harness prompt/state changes; real-job scenario uses the daemon environment.
 
 ## Dependencies and merge order
-- Depends on: none
+- Base: `upstream-main`
+- Composes with: none
 - Merge order: after the seven core branches; issues #96 and #97 are one cohesive orchestration-policy candidate.
 
 ## Rebase notes

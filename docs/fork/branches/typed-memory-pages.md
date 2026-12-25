@@ -31,7 +31,8 @@ Replace the flat harness memory store with a typed, evidence-backed page graph a
 - Docker checks: Use Docker for repo-level tests once implemented; the memory migration corpus can run outside the canvas.
 
 ## Dependencies and merge order
-- Depends on: none currently; will need a design decision before extracting code
+- Base: `upstream-main`
+- Composes with: none currently; will need a design decision before extracting code
 - Merge order: after the seven core branches; issue-driven candidate stage.
 
 ## Rebase notes

@@ -30,7 +30,8 @@ Make Prime Agent installable and runnable on Android aarch64 Termux from fork re
 - Docker checks: Docker can run packaging/unit checks; Termux device is the required cross-platform verifier.
 
 ## Dependencies and merge order
-- Depends on: `publish-fork-releases` and `update-from-fork`
+- Base: `upstream-main`
+- Composes with: optional: `publish-fork-releases` and `update-from-fork`
 - Merge order: after the seven core branches, once release matrix and installer contracts exist.
 
 ## Rebase notes

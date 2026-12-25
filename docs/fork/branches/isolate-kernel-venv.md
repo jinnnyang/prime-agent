@@ -40,7 +40,8 @@ Make Python kernel bootstrap reliable by isolating the venv rebuild and fixing u
 - Docker checks: Run targeted `pa-core` kernel tests, `acp_mode_e2e`, and the full workspace suite in Docker with clean env.
 
 ## Dependencies and merge order
-- Depends on: none
+- Base: `upstream-main`
+- Composes with: none
 - Merge order: after `self-hosted-catalog`; before `native-windows-runtime` so Windows runtime tests use the new layout.
 
 ## Rebase notes

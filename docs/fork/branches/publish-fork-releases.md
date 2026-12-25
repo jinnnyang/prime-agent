@@ -36,7 +36,8 @@ Let the fork build and publish its own stable and nightly releases with accurate
 - Docker checks: Run `cargo fmt --all --check`, targeted release-script tests, and the full workspace suite in the pinned Docker image.
 
 ## Dependencies and merge order
-- Depends on: none
+- Base: `upstream-main`
+- Composes with: none
 - Merge order: first in the recommended order so later branches use the pinned toolchain; shared `release.yml` hunks with `update-from-fork` land here first, then `update-from-fork` rebases on top.
 
 ## Rebase notes

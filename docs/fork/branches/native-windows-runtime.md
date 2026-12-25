@@ -38,7 +38,8 @@ Make the native Windows runtime match Unix behavior for clipboard, ACP process h
 - Docker checks: Run targeted `pa-tui`/`pa-cli`/`pa-core` tests and the full workspace suite in Docker; keep source files LF.
 
 ## Dependencies and merge order
-- Depends on: soft: `isolate-kernel-venv` for the updated venv layout used by ACP kernel tests
+- Base: `upstream-main`
+- Composes with: optional: `isolate-kernel-venv` for the updated venv layout used by ACP kernel tests
 - Merge order: after `isolate-kernel-venv`; before `preserve-session-history` because both touch `acp_mode_e2e.rs`.
 
 ## Rebase notes

@@ -34,7 +34,8 @@ Install and update Prime Agent from this fork's release assets while preserving 
 - Docker checks: Run targeted installer/update tests and the full workspace suite in Docker; also verify Windows install/update scripts where available.
 
 ## Dependencies and merge order
-- Depends on: `publish-fork-releases` for release asset publication and workflow contract
+- Base: `upstream-main`
+- Composes with: optional: `publish-fork-releases` for release asset publication and workflow contract
 - Merge order: after `publish-fork-releases`; recommended last because it rebases on the shared release workflow.
 
 ## Rebase notes

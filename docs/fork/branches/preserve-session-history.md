@@ -41,7 +41,8 @@ Keep session transcripts intact across missing directories, write failures, ACP 
 - Docker checks: Run targeted `pa-daemon`, `pa-cli`, and `pa-tui` tests and the full workspace suite in Docker.
 
 ## Dependencies and merge order
-- Depends on: soft: `native-windows-runtime` for shared `acp_mode_e2e` sandbox changes
+- Base: `upstream-main`
+- Composes with: optional: `native-windows-runtime` for shared `acp_mode_e2e` sandbox changes
 - Merge order: after `native-windows-runtime` to minimize ACP test conflicts; otherwise independent.
 
 ## Rebase notes

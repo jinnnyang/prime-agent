@@ -31,7 +31,8 @@ Make first-run onboarding provider-first and usable without requiring a Prime ac
 - Docker checks: Run targeted `pa-tui`/`pa-cli` tests and the workspace suite in Docker.
 
 ## Dependencies and merge order
-- Depends on: none
+- Base: `upstream-main`
+- Composes with: none
 - Merge order: after `publish-fork-releases`; independent of catalog and kernel branches.
 
 ## Rebase notes

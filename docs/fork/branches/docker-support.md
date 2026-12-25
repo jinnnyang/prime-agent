@@ -35,7 +35,8 @@ Run `prime-agent` inside a long-running Docker sandbox container whose daemon, w
 - Docker checks: build the runtime image with `CATALOG_MODE=fixture`, run the launcher against the real Docker daemon, inspect labels/mounts/security options, and confirm a workspace edit and optional state mount survive container removal while unmounted host paths are absent. Record the result on validation.
 
 ## Dependencies and merge order
-- Depends on: soft: `publish-fork-releases` for the pinned Rust 1.98.1 toolchain and release payload/catalog conventions; no hard dependency on any feature branch.
+- Base: `upstream-main`
+- Composes with: optional: `publish-fork-releases` for the pinned Rust 1.98.1 toolchain and release payload/catalog conventions; no hard dependency on any feature branch.
 - Merge order: after `publish-fork-releases`; early in the rebuilt fork line for repeatable validation. `native-windows-runtime` has no code dependency but may refine the Windows runtime experience later.
 
 ## Rebase notes

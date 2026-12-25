@@ -8,33 +8,35 @@ This fork is a single-maintainer derivative of Prime Agent. It keeps a small set
 - The `upstream-main` branch mirrors upstream `main` and is only fast-forwarded.
 - `main` is rebuilt from the current `upstream-main` tip plus the active feature branches, so it always contains upstream history and never copies upstream commits as new commits.
 - `refactor/plan-docs` is a temporary shared branch for designing the restructure; it is archived once `main` is rebuilt, and every feature branch carries its own context document.
-- Each feature branch owns one cohesive behavior change, is based on its recorded base (`upstream-main` for a root branch), and is rebased whenever `upstream-main` moves.
+- Each feature branch owns one cohesive behavior change, is developed from `upstream-main`, and is rebased whenever `upstream-main` moves.
 - The pre-restructure `main` history and the fork's historical releases and version tags are discarded at cutover; the rebuilt `main` restarts its version history from upstream's in-tree version (see [First rebuild runbook](#first-rebuild-runbook)).
 
 ## Branch map
 
-The planned behavior branches are listed in recommended integration order. `planned` documents exist for extraction; `candidate` documents cover open issues that are not in the current history yet.
+Every feature branch is developed from `upstream-main` and can be selected independently; merge order is only a suggested integration order, not a hard dependency. A branch that is not selected simply means its behavior is absent.
 
-| Branch | Status | Base | Contract | Depends on |
+| Branch | Status | Base | Contract | Composes with |
 | --- | --- | --- | --- | --- |
 | [`publish-fork-releases`](branches/publish-fork-releases.md) | planned | `upstream-main` | Fork-owned stable/nightly releases and CI/toolchain baseline | none |
-| [`docker-support`](branches/docker-support.md) | implemented | `upstream-main` | Long-running Docker sandbox image, host launchers/shell integration, and offline launcher tests | soft: `publish-fork-releases` |
+| [`docker-support`](branches/docker-support.md) | implemented | `upstream-main` | Long-running Docker sandbox image, host launchers/shell integration, and offline launcher tests | optional: `publish-fork-releases` |
 | [`self-hosted-catalog`](branches/self-hosted-catalog.md) | planned | `upstream-main` | Fork-owned model catalog source, fresh providers, and snapshot reload | none |
 | [`remove-mandatory-login`](branches/remove-mandatory-login.md) | planned | `upstream-main` | Provider-first onboarding without mandatory Prime account login | none |
 | [`isolate-kernel-venv`](branches/isolate-kernel-venv.md) | planned | `upstream-main` | Versioned kernel venv store and reliable uv/project-boundary resolution | none |
-| [`native-windows-runtime`](branches/native-windows-runtime.md) | planned | `upstream-main` | Native Windows clipboard, ACP pipe handling, and test parity | soft: `isolate-kernel-venv` |
-| [`preserve-session-history`](branches/preserve-session-history.md) | planned | `upstream-main` | Durable session writes, ACP transcript replay, and session close cleanup | soft: `native-windows-runtime` |
-| [`update-from-fork`](branches/update-from-fork.md) | planned | `publish-fork-releases` | Install and update from fork release assets and recorded install source | `publish-fork-releases` |
+| [`native-windows-runtime`](branches/native-windows-runtime.md) | planned | `upstream-main` | Native Windows clipboard, ACP pipe handling, and test parity | optional: `isolate-kernel-venv` |
+| [`preserve-session-history`](branches/preserve-session-history.md) | planned | `upstream-main` | Durable session writes, ACP transcript replay, and session close cleanup | optional: `native-windows-runtime` |
+| [`update-from-fork`](branches/update-from-fork.md) | planned | `upstream-main` | Install and update from fork release assets and recorded install source | optional: `publish-fork-releases` |
 
-`Base` is the branch the weekly rebase replays onto: `upstream-main` for a root branch, or the parent feature branch when one feature builds on another's code. A `Depends on` entry marked `soft` sets merge order only and does not stack the branch. Only branches whose Status is `active` are rebased; `planned` branches that do not exist yet and `candidate` entries are skipped.
+`Base` is the branch the weekly rebase replays onto. `Composes with` is an optional merge-order or compatibility hint, not a hard dependency. Only branches whose Status is `active` are rebased; `planned` branches that do not exist yet and `candidate` entries are skipped.
 
 Future candidates from open issues:
 
 - [`typed-memory-pages`](branches/typed-memory-pages.md) — #92, candidate, not in current history.
 - [`delegate-and-track-work`](branches/delegate-and-track-work.md) — #96 and #97, candidate, not in current history.
-- [`support-android-termux`](branches/support-android-termux.md) — #130, candidate, depends on the release and update branches.
+- [`support-android-termux`](branches/support-android-termux.md) — #130, candidate, optional companion to release/update tooling.
 
-Recommended merge order: `publish-fork-releases`, `docker-support`, `self-hosted-catalog`, `remove-mandatory-login`, `isolate-kernel-venv`, `native-windows-runtime`, `preserve-session-history`, `update-from-fork`. Only `update-from-fork` has a hard dependency (`publish-fork-releases`); `docker-support` aligns with the pinned toolchain, and the Windows and session ordering avoids ACP test overlap.
+Recommended merge order: `publish-fork-releases`, `docker-support`, `self-hosted-catalog`, `remove-mandatory-login`, `isolate-kernel-venv`, `native-windows-runtime`, `preserve-session-history`, `update-from-fork`. This is only an integration order; it does not imply a hard dependency between branches.
+
+For an assembly guide, see `docs/fork/branch-dependencies.mmd`.
 
 ## Branch naming
 
@@ -76,7 +78,7 @@ The rebase step is automated once a week (a scheduled workflow plus manual dispa
 - Trigger: one weekly schedule and `workflow_dispatch` only. The sync job itself pushes `upstream-main`, so it must not subscribe to `upstream-main` pushes — a push-triggered sync would re-trigger itself.
 - Token: a GitHub App installation token with `contents: write`, never `GITHUB_TOKEN`: pushes made with `GITHUB_TOKEN` fire no `pull_request` synchronize events, so PR checks would not rerun after a rebase.
 - Order and membership: the branch-map order is the rebase order, and only branches listed there with Status `active` are touched. `refactor/*`, `backup-*`, and WIP branches are never rebased.
-- Loop: fast-forward `upstream-main` to the upstream `main` tip; for each active branch in order, `git rebase --onto <new base> <old base> <branch>` using its `Base` column (`upstream-main` for a root branch, the parent feature branch for a stacked one) and `git push --force-with-lease origin <branch>`. Feature branches stay linear (no merge commits) so a rebase is a clean replay.
+- Loop: fast-forward `upstream-main` to the upstream `main` tip; for each active branch in order, `git rebase --onto upstream-main <old base> <branch>` using its `Base` column and `git push --force-with-lease origin <branch>`. Feature branches stay linear (no merge commits) so a rebase is a clean replay.
 - Conflict: abort the rebase, leave the remote branch untouched, record the branch and the conflicted files, stop the loop (a stacked branch below a failed parent is skipped), and open an issue labeled `fork-sync-conflict` naming the branch, the conflicted files, and the local commands to reproduce. A partially resolved rebase is never pushed.
 - Rebuild: `main` is rebuilt from `upstream-main` plus the listed branches only when every rebase succeeded; otherwise `main` stays on its last green state. Every push to `main` refires `ci`, `continuous`, and `nightly`, which is expected. The first rebuild is manual; automatic rebuild starts after it.
 - The command sequence lives in a checked-in script with a dry-run mode, so the weekly workflow and a local run execute the same steps.

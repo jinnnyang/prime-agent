@@ -34,8 +34,8 @@
 
 ## Dependencies and merge order
 
-- Base:
-- Depends on:
+- Base: `upstream-main`
+- Composes with:
 - Merge order:
 
 ## Rebase notes

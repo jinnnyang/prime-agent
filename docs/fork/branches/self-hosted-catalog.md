@@ -35,7 +35,8 @@ Use the fork-owned pre-curated model catalog source and keep running sessions in
 - Docker checks: Run targeted `pa-models` tests and the full workspace suite in Docker.
 
 ## Dependencies and merge order
-- Depends on: none
+- Base: `upstream-main`
+- Composes with: none
 - Merge order: after `publish-fork-releases`; independent of the onboarding and kernel branches.
 
 ## Rebase notes
