@@ -17,7 +17,7 @@ Every feature branch is developed from `upstream-main` and can be selected indep
 
 | Branch | Status | Base | Contract | Composes with |
 | --- | --- | --- | --- | --- |
-| [`publish-fork-releases`](branches/publish-fork-releases.md) | planned | `upstream-main` | Fork-owned stable/nightly releases and CI/toolchain baseline | none |
+| [`publish-fork-releases`](branches/publish-fork-releases.md) | active | `upstream-main` | Fork-owned stable/nightly releases and CI/toolchain baseline | none |
 | [`docker-support`](branches/docker-support.md) | implemented | `upstream-main` | Long-running Docker sandbox image, host launchers/shell integration, and offline launcher tests | optional: `publish-fork-releases` |
 | [`self-hosted-catalog`](branches/self-hosted-catalog.md) | planned | `upstream-main` | Fork-owned model catalog source, fresh providers, and snapshot reload | none |
 | [`remove-mandatory-login`](branches/remove-mandatory-login.md) | planned | `upstream-main` | Provider-first onboarding without mandatory Prime account login | none |
