@@ -1,3 +1,4 @@
+// @fork-change: self-hosted-catalog | MODIFY | symbols=fetch | why=Carry the self-hosted catalog changes on the rebased base | ref=base:ed568f8de
 //! The unauthenticated catalog fetch layer.
 
 use std::sync::OnceLock;
@@ -6,12 +7,16 @@ use std::time::Duration;
 use thiserror::Error;
 
 /// The provider model catalog aggregate (models side of the catalog repo).
+///
+/// The catalog source is self-hosted on this fork (`jinnnyang/prime-agent-catalog`,
+/// curated on `main`, mirrored from upstream on `upstream`). This is an intentional
+/// fork divergence from `PrimeIntellect-ai/prime-agent-catalog` tracked in #12.
 pub const MODEL_CATALOG_URL: &str =
-    "https://raw.githubusercontent.com/PrimeIntellect-ai/prime-agent-catalog/main/models/catalog.v1.json";
+    "https://raw.githubusercontent.com/jinnnyang/prime-agent-catalog/main/models/catalog.v1.json";
 
 /// The MCP service catalog aggregate (plugins side of the catalog repo).
 pub const MCP_SERVICE_CATALOG_URL: &str =
-    "https://raw.githubusercontent.com/PrimeIntellect-ai/prime-agent-catalog/main/plugins/catalog.v2.json";
+    "https://raw.githubusercontent.com/jinnnyang/prime-agent-catalog/main/plugins/catalog.v2.json";
 
 pub const FETCH_TIMEOUT: Duration = Duration::from_secs(5);
 

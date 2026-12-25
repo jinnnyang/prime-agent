@@ -1,0 +1,1 @@
+- Model and MCP service catalogs now come from the fork's self-hosted catalog source, keeping compiled providers visible to older snapshots and reloading refreshed snapshots in running sessions.
