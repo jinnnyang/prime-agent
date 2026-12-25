@@ -98,6 +98,10 @@ async fn sessions_recording_creates(
         link,
         std::env::temp_dir(),
         "parent-live".to_string(),
+        std::sync::Arc::new(crate::model_allowlist::ModelRefusalTelemetry::new(
+            std::env::temp_dir(),
+            true,
+        )),
         String::new(),
     );
     sessions.set_identity(ParentIdentity {

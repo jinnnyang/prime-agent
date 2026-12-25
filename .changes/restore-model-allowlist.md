@@ -1,0 +1,1 @@
+- Restored the daemon `allowedModels` model allowlist and its `model refused` telemetry event.

@@ -439,6 +439,9 @@ pub struct Settings {
     pub enable_builtin_skills: Option<bool>,
     pub terminal: Option<TerminalSettings>,
     pub images: Option<ImageSettings>,
+    /// Rust-only daemon-level model allowlist: a model outside fails loudly instead
+    /// of resolving, with no fallback. `None` is unrestricted.
+    pub allowed_models: Option<Vec<String>>,
     pub tree_filter_mode: Option<String>,
     /// `chatDetail`: the conversation-detail level Ctrl+O cycles and persists
     /// ("overview"/"details"/"all"); `None` reads as the `overview` startup level.

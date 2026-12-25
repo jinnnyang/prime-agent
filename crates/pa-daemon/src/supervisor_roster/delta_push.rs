@@ -596,6 +596,10 @@ async fn child_registry_settle_projects_outcome_onto_roster_summary() {
         link,
         dir.path().join("agent"),
         "a-delta".to_string(),
+        std::sync::Arc::new(crate::model_allowlist::ModelRefusalTelemetry::new(
+            dir.path().join("agent"),
+            true,
+        )),
         "delta-token".to_string(),
     );
     sessions
@@ -922,6 +926,10 @@ async fn settled_child_outcome_republishes_after_supervisor_restart_and_worker_r
         link,
         dir.path().join("agent"),
         "a-delta".to_string(),
+        std::sync::Arc::new(crate::model_allowlist::ModelRefusalTelemetry::new(
+            dir.path().join("agent"),
+            true,
+        )),
         "delta-token".to_string(),
     ));
     let parent_config = crate::worker::WorkerConfig {
