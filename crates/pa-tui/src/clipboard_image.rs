@@ -155,6 +155,40 @@ fn clipboard_image_from_bytes(bytes: Vec<u8>) -> Option<ClipboardImage> {
     })
 }
 
+/// Run PowerShell to save the clipboard image at `temp_path`; `windows_path`
+/// is the same file as PowerShell sees it. The caller owns the temp path and
+/// provides the platform-specific spelling (`wslpath` on WSL, native on
+/// Windows).
+async fn read_via_powershell_path(
+    program: &str,
+    temp_path: &std::path::Path,
+    windows_path: &str,
+) -> Option<ClipboardImage> {
+    let escaped_path = windows_path.replace('\'', "''");
+    let script = [
+        "Add-Type -AssemblyName System.Windows.Forms",
+        "Add-Type -AssemblyName System.Drawing",
+        format!("$path = '{escaped_path}'").as_str(),
+        "$img = [System.Windows.Forms.Clipboard]::GetImage()",
+        "if ($img) { $img.Save($path, [System.Drawing.Imaging.ImageFormat]::Png); Write-Output 'ok' } else { Write-Output 'empty' }",
+    ]
+    .join("; ");
+    let output = run_command(
+        program,
+        &["-NoProfile", "-STA", "-Command", &script],
+        DEFAULT_POWERSHELL_TIMEOUT,
+    )
+    .await?;
+    if String::from_utf8_lossy(&output).trim() != "ok" {
+        return None;
+    }
+    let image = crate::image_load::load_image_from_path(temp_path)
+        .ok()
+        .flatten();
+    let _ = std::fs::remove_file(temp_path);
+    image
+}
+
 /// WSL: PowerShell reads the Windows clipboard and saves it as a PNG at a
 /// temp path, which WSL reads back and removes.
 async fn read_via_powershell() -> Option<ClipboardImage> {
@@ -174,29 +208,18 @@ async fn read_via_powershell() -> Option<ClipboardImage> {
     if windows_path.is_empty() {
         return None;
     }
-    let escaped_path = windows_path.replace('\'', "''");
-    let script = [
-        "Add-Type -AssemblyName System.Windows.Forms",
-        "Add-Type -AssemblyName System.Drawing",
-        format!("$path = '{escaped_path}'").as_str(),
-        "$img = [System.Windows.Forms.Clipboard]::GetImage()",
-        "if ($img) { $img.Save($path, [System.Drawing.Imaging.ImageFormat]::Png); Write-Output 'ok' } else { Write-Output 'empty' }",
-    ]
-    .join("; ");
-    let output = run_command(
-        "powershell.exe",
-        &["-NoProfile", "-Command", &script],
-        DEFAULT_POWERSHELL_TIMEOUT,
-    )
-    .await?;
-    if String::from_utf8_lossy(&output).trim() != "ok" {
-        return None;
-    }
-    let image = crate::image_load::load_image_from_path(&temp_path)
-        .ok()
-        .flatten();
-    let _ = std::fs::remove_file(&temp_path);
-    image
+    read_via_powershell_path("powershell.exe", &temp_path, &windows_path).await
+}
+
+/// Native Windows: PowerShell reads the Windows clipboard and saves it at the
+/// native temp path, which the TUI reads back and removes.
+#[cfg(windows)]
+async fn read_via_windows_clipboard() -> Option<ClipboardImage> {
+    let temp_dir = std::env::temp_dir();
+    std::fs::create_dir_all(&temp_dir).ok()?;
+    let temp_path = temp_dir.join(format!("prime-agent-clip-{}.png", unique_suffix()));
+    let windows_path = temp_path.to_str()?.to_string();
+    read_via_powershell_path("powershell.exe", &temp_path, &windows_path).await
 }
 
 /// A unique temp-file suffix: the per-process random hasher seeded by the
@@ -285,6 +308,8 @@ pub async fn read_clipboard_image() -> Option<ClipboardImage> {
             image
         }
         "macos" => read_via_osascript().await,
+        #[cfg(windows)]
+        "windows" => read_via_windows_clipboard().await,
         _ => None,
     }
 }
@@ -337,5 +362,41 @@ mod tests {
         let a = unique_suffix();
         let b = unique_suffix();
         assert_ne!(a, b);
+    }
+
+    /// The native Windows path and the WSL path share this loader: a fake
+    /// PowerShell saves an image at the path named in the script, and the
+    /// loader reads it back and removes the temp file.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn powershell_path_loads_and_removes_the_clipboard_temp_file() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = dir.path().join("fixture.png");
+        std::fs::write(&fixture, b"\x89PNG\r\n\x1a\n").unwrap();
+        let temp_path = dir.path().join("clip.png");
+        let program = dir.path().join("powershell");
+        std::fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\narg=\"$4\"\npath=$(printf '%s' \"$arg\" | sed -n \"s/.*\\$path = '\\([^']*\\)'.*/\\1/p\")\ncp {fixture:?} \"$path\"\nprintf ok\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let image = read_via_powershell_path(
+            program.to_str().unwrap(),
+            &temp_path,
+            temp_path.to_str().unwrap(),
+        )
+        .await
+        .expect("the fake PowerShell wrote a PNG");
+        assert_eq!(image.mime_type, "image/png");
+        assert!(
+            !temp_path.exists(),
+            "the temp file is removed after loading"
+        );
     }
 }

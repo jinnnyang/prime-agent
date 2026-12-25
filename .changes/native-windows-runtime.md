@@ -1,0 +1,1 @@
+- Restored native Windows parity: the TUI copies text through the native clipboard API (BOM-free, no helper process), ACP and interactive launch paths no longer leave the daemon holding client stdio, the named-pipe listener survives a cancelled accept, backend tests are Windows-portable and the repository is pinned to LF line endings.

@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=prompt::draft | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 use super::super::{
     collect_marked_images, evict_images_to_budget, format_image_marker, image_marker_ids,
     AgentView, LoadedImage, PromptStash, SessionUi,
@@ -12,6 +13,7 @@ impl SessionUi {
         view: &mut AgentView,
     ) {
         let Some(attachment) = crate::clipboard_image::read_clipboard_image().await else {
+            self.note("Clipboard does not contain a supported image.", view);
             return;
         };
         let marker_id = self.next_image_marker_id;

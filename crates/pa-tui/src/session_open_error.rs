@@ -280,7 +280,12 @@ mod tests {
             file.display()
         )));
         assert!(text.contains("Holder: session holder-1 \u{201c}lane work\u{201d} \u{b7} cwd /w"));
-        assert!(text.contains("Attach to it instead: prime-agent --resume 'holder-1'"));
+        let attach = if cfg!(windows) {
+            "Attach to it instead: prime-agent --resume \"holder-1\""
+        } else {
+            "Attach to it instead: prime-agent --resume 'holder-1'"
+        };
+        assert!(text.contains(attach), "{text}");
         assert!(text.contains("the file unlocks when that session exits"));
     }
 
@@ -293,9 +298,13 @@ mod tests {
             model: None,
         };
         let text = already_active_error(&holder, Path::new("/s/a.jsonl"));
-        assert!(text.contains(
-            "Holder: session live-9\nAttach to it instead: prime-agent --resume 'live-9'"
-        ));
+        assert!(text.contains("Holder: session live-9\nAttach to it instead: prime-agent --resume"));
+        let quoted = if cfg!(windows) {
+            "prime-agent --resume \"live-9\""
+        } else {
+            "prime-agent --resume 'live-9'"
+        };
+        assert!(text.contains(quoted), "{text}");
     }
 
     #[test]
@@ -406,10 +415,12 @@ mod decorate_tests {
             text.contains("Holder: session abc123 \u{201c}lane work\u{201d} \u{b7} cwd /w"),
             "{text}"
         );
-        assert!(
-            text.contains("Attach instead: prime-agent --resume 'abc123'"),
-            "{text}"
-        );
+        let attach = if cfg!(windows) {
+            "Attach instead: prime-agent --resume \"abc123\""
+        } else {
+            "Attach instead: prime-agent --resume 'abc123'"
+        };
+        assert!(text.contains(attach), "{text}");
     }
 
     /// A session-id holder the roster cannot see gets guidance that never
@@ -450,10 +461,12 @@ mod decorate_tests {
         let original = "Session is already active in 245ddb974b6d; rm -rf /: /tmp/s.jsonl";
         let text =
             decorate_interactive_refusal(original, Some(holder.clone()), "245ddb974b6d; rm -rf /");
-        assert!(
-            text.contains("--resume '245ddb974b6d; rm -rf /'"),
-            "the hostile id rides single-quoted: {text}"
-        );
+        let quoted = if cfg!(windows) {
+            "--resume \"245ddb974b6d; rm -rf /\""
+        } else {
+            "--resume '245ddb974b6d; rm -rf /'"
+        };
+        assert!(text.contains(quoted), "the hostile id rides quoted: {text}");
         assert!(
             !text.contains("--resume 245ddb974b6d;"),
             "no unquoted splice survives: {text}"
@@ -461,11 +474,13 @@ mod decorate_tests {
         // The print-mode refusal quotes the same way.
         let printed = already_active_error(&holder, Path::new("/tmp/s.jsonl"));
         assert!(
-            printed.contains("--resume '245ddb974b6d; rm -rf /'"),
+            printed.contains(quoted),
             "the print-mode line quotes too: {printed}"
         );
         // The embedded-quote escape: an id carrying a single quote still round-trips as ONE
-        // argument.
+        // argument. The POSIX single-quote escape form only holds for the
+        // POSIX shell; the win32 quoting helper answers a different form.
+        #[cfg(not(windows))]
         assert_eq!(
             quoted_resume_arg("it's"),
             "--resume 'it'\\''s'",
@@ -475,20 +490,15 @@ mod decorate_tests {
         {
             // The cmd separator stays ^-escaped with a SINGLE caret (the caret
             // pass runs first; the `^^&` un-escape regression).
-            let quoted = quoted_resume_arg("a & b");
-            assert!(
-                quoted.contains("^&"),
-                "the separator rides a single caret: {quoted}"
+            assert_eq!(
+                quoted_resume_arg("a & b"),
+                "--resume \"a ^& b\"",
+                "the separator rides a single caret"
             );
-            assert!(
-                !quoted.contains("^^&"),
-                "no doubled caret un-escapes the separator: {quoted}"
-            );
-            // An id's OWN caret doubles (cmd's literal-caret escape).
-            let caret = quoted_resume_arg("a^b");
-            assert!(
-                caret.contains("a^^b"),
-                "the id's own caret doubles: {caret}"
+            assert_eq!(
+                quoted_resume_arg("a^b"),
+                "--resume \"a^^b\"",
+                "the id's own caret doubles"
             );
         }
         // The unseen-holder arm never interpolates the id into a command.
