@@ -1368,6 +1368,7 @@ async fn forked_sessions_keep_system_prompt_prefix_identical_and_surface_active_
                 mcp_manager: None,
                 model: Some(model),
                 thinking_level: None,
+                subagent_effort: None,
                 stream_fn: Some(stream),
                 tools: vec![bridge_tool(echo_definition())],
                 custom_system_prompt: None,
