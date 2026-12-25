@@ -235,6 +235,10 @@ jobs:
           python3 scripts/release/test_prune_nightly_assets.py
           python3 scripts/release/test_restamp.py
           python3 scripts/release/test_channel_version.py
+      - name: Verify Docker sandbox launcher
+        run: python3 scripts/docker/test_docker_launcher.py
+      - name: Check Dockerfile build
+        run: docker build --check .
 
   clippy-test:
     name: check + clippy (workspace)
@@ -493,6 +497,20 @@ jobs:
           key: windows-cross
           save-if: ${{ github.event_name == 'push' }}
       - run: cargo clippy --locked --workspace --target x86_64-pc-windows-gnu --all-targets -- -D warnings
+
+  windows-launcher:
+    name: windows docker launcher contract
+    needs: trust
+    if: needs.trust.result == 'success' && needs.trust.outputs.allowed == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Windows launcher contract tests
+        run: python scripts/docker/test_docker_launcher.py
+        shell: pwsh
 
   deny:
     name: deny (cargo-deny advisories + licenses)

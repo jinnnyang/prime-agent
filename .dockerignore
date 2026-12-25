@@ -1,0 +1,16 @@
+.git
+.gitnexus
+target
+*.log
+.venv
+**/.venv
+**/__pycache__
+**/*.pyc
+**/*.egg-info
+**/node_modules
+**/.pytest_cache
+**/.ruff_cache
+**/.mypy_cache
+**/.DS_Store
+prime-agent-runtime/test
+prime-agent-runtime/uv.lock
