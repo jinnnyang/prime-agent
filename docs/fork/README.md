@@ -17,6 +17,7 @@ The planned behavior branches are listed in recommended integration order. `plan
 | Branch | Status | Contract | Depends on |
 | --- | --- | --- | --- |
 | [`publish-fork-releases`](branches/publish-fork-releases.md) | planned | Fork-owned stable/nightly releases and CI/toolchain baseline | none |
+| [`docker-support`](branches/docker-support.md) | planned | Reproducible Docker build and test environment with the pinned toolchain | soft: `publish-fork-releases` |
 | [`self-hosted-catalog`](branches/self-hosted-catalog.md) | planned | Fork-owned model catalog source, fresh providers, and snapshot reload | none |
 | [`remove-mandatory-login`](branches/remove-mandatory-login.md) | planned | Provider-first onboarding without mandatory Prime account login | none |
 | [`isolate-kernel-venv`](branches/isolate-kernel-venv.md) | planned | Versioned kernel venv store and reliable uv/project-boundary resolution | none |
@@ -30,7 +31,7 @@ Future candidates from open issues:
 - [`delegate-and-track-work`](branches/delegate-and-track-work.md) — #96 and #97, candidate, not in current history.
 - [`support-android-termux`](branches/support-android-termux.md) — #130, candidate, depends on the release and update branches.
 
-Recommended merge order: `publish-fork-releases`, `self-hosted-catalog`, `remove-mandatory-login`, `isolate-kernel-venv`, `native-windows-runtime`, `preserve-session-history`, `update-from-fork`. Only `update-from-fork` has a hard dependency (`publish-fork-releases`); the Windows and session ordering avoids ACP test overlap.
+Recommended merge order: `publish-fork-releases`, `docker-support`, `self-hosted-catalog`, `remove-mandatory-login`, `isolate-kernel-venv`, `native-windows-runtime`, `preserve-session-history`, `update-from-fork`. Only `update-from-fork` has a hard dependency (`publish-fork-releases`); `docker-support` aligns with the pinned toolchain, and the Windows and session ordering avoids ACP test overlap.
 
 ## Branch naming
 
@@ -71,7 +72,7 @@ The first branch plan was audited against `origin/main` at `44ebccc28` and `upst
 
 - 188 ahead = 104 pre-#150 fork commits + 45 post-#150 commits + 39 merge commits.
 - The 45 post-#150 commits = 38 upstream copies (27 exact patches and 11 adapted patches) + 7 local adaptations. The copies disappear when branches start from `upstream/main`; the local adaptations are batch reconciliation or test cleanup. The old allowlist restoration commit is unnecessary because `upstream/main` already carries `allowedModels`; preserve only the #119 settings-path detail as a small generic fix if needed.
-- The 104 pre-#150 commits = 63 mapped into the seven branches + 11 docs/process commits + 7 canceled model-policy experiments + 4 generic maintenance fixes + 17 transient release/dependency/changelog commits + 2 no-op commits.
+- The 104 pre-#150 commits = 63 mapped into the seven history-backed branches + 11 docs/process commits + 7 canceled model-policy experiments + 4 generic maintenance fixes + 17 transient release/dependency/changelog commits + 2 no-op commits. The Docker branch has no historical source commits and adds the currently untracked container files.
 - `upstream/main` has no `modelCatalog` visibility filters or scoped models. The canceled filter, scoped-model, allowlist-removal, and allowlist-restoration commits are not carried into a feature branch. Clean branches keep upstream's allowlist and add no client-side visibility filters.
 - Old sync merges and cherry-picked upstream copies are deliberately excluded. Each branch is extracted from the desired final behavior and rebased directly on `upstream`.
 
