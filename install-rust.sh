@@ -123,6 +123,8 @@
 #                                  launcher lands at $PREFIX/bin/prime-agent,
 #                                  the payload at $PREFIX/share/prime-agent/)
 #   PRIME_AGENT_UV_BIN_DIR         uv install dir (default: ~/.local/bin)
+#   PRIME_AGENT_TERMUX_GLIBC_DIR   Termux glibc runtime dir (default:
+#                                  $PREFIX/glibc)
 #
 # THE CHANNEL (the R2 form, the TS install.sh parity): the script reads
 # the channel pointer (<base>/stable or <base>/beta) for the version,
@@ -151,6 +153,16 @@
 # no system python3 anywhere). Offline without uv, a system python3 is
 # the fallback; with neither, the installer names the one missing
 # prerequisite and exits.
+#
+# ANDROID/TERMUX (aarch64): Termux reports Linux from uname, but its libc
+# is bionic and has no ldd; the published linux-arm64 payload is a glibc
+# ELF. The supported route is the Termux glibc runtime: install glibc-repo,
+# glibc, glibc-runner, gcc-libs-glibc, python-glibc and python-pip-glibc,
+# then run this installer. It detects Android before the glibc gate, checks
+# the Termux glibc files, relinks the staged linux-arm64 payload with
+# patchelf (clearing the bionic LD_PRELOAD), and installs the kernel runtime
+# and Python skills into the Termux glibc Python with pip. The launcher
+# clears LD_PRELOAD and points PRIME_AGENT_KERNEL_PYTHON at that Python.
 set -eu
 
 # The publish-rendered defaults: the release pipeline copies this script
@@ -162,9 +174,35 @@ DOWNLOAD_BASE_URL_DEFAULT="https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev"
 RELEASE_CHANNEL_DEFAULT="stable"
 BASE_URL="${PRIME_AGENT_DOWNLOAD_BASE_URL:-$DOWNLOAD_BASE_URL_DEFAULT}"
 CHANNEL="${PRIME_AGENT_RELEASE_CHANNEL:-$RELEASE_CHANNEL_DEFAULT}"
+# Termux exports PREFIX as its package prefix; preserve it before PREFIX
+# names this installer's install prefix (the Android route reads it later).
+TERMUX_ENV_PREFIX="${PREFIX:-}"
 PREFIX="${PRIME_AGENT_RUST_PREFIX:-$HOME/.local}"
 
 die() { echo "install-rust.sh: $1" >&2; exit 1; }
+
+# Install the kernel runtime, default Python packages, and bundled Python
+# skills into the Termux glibc Python. uv has no Android build and its
+# managed CPython is glibc-linked, so the Android route uses the Termux
+# glibc CPython directly; pip inherits the user's PIP_* configuration.
+prepare_android_kernel_python() {
+  (
+    unset LD_PRELOAD
+    "$android_glibc_python" -m pip install --disable-pip-version-check --no-input --upgrade \
+      "$share_dir/prime-agent-runtime" \
+      requests httpx pyyaml tomli python-dotenv pandas numpy scipy \
+      beautifulsoup4 lxml pydantic tyro pillow
+    # Local packages keep version 0.1.0 across releases; force-reinstall the
+    # freshly unpacked payload sources after dependencies are in place.
+    "$android_glibc_python" -m pip install --disable-pip-version-check --no-input --no-deps --force-reinstall \
+      "$share_dir/prime-agent-runtime"
+    for skill_dir in "$share_dir"/skills/*; do
+      [ -f "${skill_dir}/pyproject.toml" ] || continue
+      "$android_glibc_python" -m pip install --disable-pip-version-check --no-input --no-deps --force-reinstall \
+        "$skill_dir"
+    done
+  )
+}
 
 usage() {
   cat <<'USAGE'
@@ -182,6 +220,12 @@ uv — no system python3 required. It also pre-warms the Python kernel (uv +
 `prime-agent --prime-agent-bootstrap`); offline, that step degrades to a
 warning and the first session bootstraps the kernel itself — it needs the
 network once.
+
+On Android aarch64 Termux the installer detects Termux before the glibc
+gate and relinks the linux-arm64 payload against the Termux glibc runtime.
+Install glibc-repo first, then glibc glibc-runner gcc-libs-glibc
+python-glibc python-pip-glibc; the kernel packages are installed into that
+glibc Python with pip.
 
 Options:
   --update    accepted alias; identical to a plain run
@@ -213,6 +257,7 @@ Environment:
                                  checks still run)
   PRIME_AGENT_RUST_PREFIX        install prefix (~/.local by default)
   PRIME_AGENT_UV_BIN_DIR         uv install dir (~/.local/bin by default)
+  PRIME_AGENT_TERMUX_GLIBC_DIR   Termux glibc runtime dir ($PREFIX/glibc by default)
   PRIME_AGENT_RUST_VERBOSE       1 = the --verbose output mode
   PRIME_AGENT_ROLLBACK_CHECK     1 = with --rollback, print the resolved
                                  rollback source and exit without touching
@@ -785,7 +830,18 @@ fetch() {
 # path spellings, the payload check, the launcher, the takeover gates).
 OS="$(uname -s)"
 ARCH="$(uname -m)"
+UNAME_O="$(uname -o 2>/dev/null || true)"
 WINDOWS="no"
+ANDROID="no"
+# Termux reports Linux from uname -s/-m, but uname -o is Android and
+# TERMUX_VERSION is exported; bionic has no ldd. The supported route uses
+# the linux-arm64 payload relinked against the Termux glibc runtime.
+if [ "$OS" = "Linux" ] && { [ "$UNAME_O" = "Android" ] || [ -n "${TERMUX_VERSION:-}" ]; }; then
+  if [ "$ARCH" != "aarch64" ]; then
+    die "Android/Termux is supported only on aarch64, not ${ARCH}: no Android artifact is published; the supported route relinks the linux-arm64 payload against the Termux glibc runtime"
+  fi
+  ANDROID="yes"
+fi
 # CHANNEL_PLATFORM is the channel manifest's platform alias (the TS
 # NATIVE_PLATFORMS spelling pa-core::update::install::current_platform_alias
 # reads).
@@ -813,13 +869,41 @@ else
   BINARY_NAME="prime-agent"
 fi
 
+# --- Android/Termux runtime (before the glibc floor) -------------------------
+# Termux is bionic: running ldd --version there dies with "ldd: not found",
+# which looks like a broken glibc host. Select the supported Termux route
+# first and require its glibc runtime files explicitly instead.
+android_glibc_dir=""
+android_glibc_python=""
+if [ "$ANDROID" = "yes" ]; then
+  android_glibc_dir="${PRIME_AGENT_TERMUX_GLIBC_DIR:-${TERMUX_ENV_PREFIX:-/data/data/com.termux/files/usr}/glibc}"
+  for android_python_candidate in "${android_glibc_dir}/bin/python3.12" "${android_glibc_dir}/bin/python3"; do
+    if [ -x "$android_python_candidate" ]; then
+      android_glibc_python="$android_python_candidate"
+      break
+    fi
+  done
+  android_glibc_missing=""
+  [ -x "${android_glibc_dir}/bin/patchelf" ] || android_glibc_missing="${android_glibc_missing} ${android_glibc_dir}/bin/patchelf"
+  [ -f "${android_glibc_dir}/lib/ld-linux-aarch64.so.1" ] || android_glibc_missing="${android_glibc_missing} ${android_glibc_dir}/lib/ld-linux-aarch64.so.1"
+  [ -n "$android_glibc_python" ] || android_glibc_missing="${android_glibc_missing} ${android_glibc_dir}/bin/python3.12"
+  if [ -n "$android_glibc_missing" ]; then
+    die "Android/Termux requires the Termux glibc runtime; missing:${android_glibc_missing}
+Install it first:
+  pkg install glibc-repo
+  pkg install glibc glibc-runner gcc-libs-glibc python-glibc python-pip-glibc
+Then re-run this installer (or set PRIME_AGENT_TERMUX_GLIBC_DIR to an existing glibc tree)."
+  fi
+  say "Android/Termux: relinking the linux-arm64 payload against ${android_glibc_dir}"
+fi
+
 # --- glibc floor (Linux) ------------------------------------------------------
 # The continuous workflow builds the GNU/Linux targets inside an
 # ubuntu:22.04 (glibc 2.35) container, so the published Linux binaries
 # require glibc symbols no newer than 2.35. Refuse installs on older
 # glibc (or non-glibc) systems up front with the exact floor instead of
 # installing a payload the dynamic loader will refuse to start.
-if [ "$OS" = "Linux" ]; then
+if [ "$OS" = "Linux" ] && [ "$ANDROID" != "yes" ]; then
   ldd_line="$(ldd --version 2>&1 | head -n 1)"
   case "$ldd_line" in
     *musl*) die "musl libc is not supported: the Linux builds are GNU (glibc >= 2.35, Ubuntu 22.04 or newer) binaries" ;;
@@ -1141,6 +1225,23 @@ uv_on_path() {
 }
 uv_bin=""
 python_step="no"
+UVPY=""
+if [ "$ANDROID" = "yes" ]; then
+  # The Termux shell exports a bionic LD_PRELOAD that breaks every glibc
+  # process. Wrap the glibc Python so installer scripting and the pip setup
+  # below reach it with LD_PRELOAD cleared.
+  PRIME_AGENT_INSTALLER_ANDROID_PYTHON="$android_glibc_python"
+  export PRIME_AGENT_INSTALLER_ANDROID_PYTHON
+  android_uvpy="${dl}/python3-glibc"
+  cat > "$android_uvpy" <<'ANDROID_UVPY_WRAPPER'
+#!/bin/sh
+unset LD_PRELOAD
+exec "$PRIME_AGENT_INSTALLER_ANDROID_PYTHON" "$@"
+ANDROID_UVPY_WRAPPER
+  chmod +x "$android_uvpy"
+  UVPY="$android_uvpy"
+  say "Android/Termux: using ${UVPY} for installer scripting (uv has no Android build)"
+else
 if uv_on_path; then
   uv_bin="$uv_on_path_bin"
 elif [ -x "${uv_bin_dir}/${uv_name}" ]; then
@@ -1235,6 +1336,7 @@ if [ -z "$UVPY" ] && command -v python3 >/dev/null 2>&1; then
 fi
 if [ "$python_step" = yes ] && [ -n "$UVPY" ]; then
   step_ok "Python ready"
+fi
 fi
 # The interpreter gate rides the same Windows-local exemption: on every
 # other path the machine is missing the one prerequisite the installer
@@ -2388,6 +2490,15 @@ if [ ! -x "${stage}/${BINARY_NAME}" ]; then
   rm -rf "$stage"
   die "the tarball did not contain an executable ${BINARY_NAME} payload"
 fi
+if [ "$ANDROID" = "yes" ]; then
+  if ! ( unset LD_PRELOAD; "$android_glibc_dir/bin/patchelf" \
+      --set-interpreter "${android_glibc_dir}/lib/ld-linux-aarch64.so.1" \
+      --set-rpath "${android_glibc_dir}/lib" \
+      "${stage}/${BINARY_NAME}" ); then
+    rm -rf "$stage"
+    die "could not relink ${BINARY_NAME} for the Termux glibc runtime"
+  fi
+fi
 # The archive's name is the version contract (the marker
 # records it and the rollback later reports it), so the payload's own
 # --version must agree — a mis-named archive would publish a marker that
@@ -2434,6 +2545,9 @@ rm -f "$probe_out" "$probe_done" "$probe_pid_file"
   # the limit would take the runner down before the done marker and
   # every --archive install would then fail at the bound.
   ulimit -f 64 2>/dev/null || true
+  if [ "$ANDROID" = "yes" ]; then
+    unset LD_PRELOAD
+  fi
   "${stage}/${BINARY_NAME}" --version >"$probe_out" 2>/dev/null &
   printf '%s\n' "$!" >"$probe_pid_file"
   # The probe's OWN status rides a file (set -e would take the wait's
@@ -2534,6 +2648,9 @@ fi
 # user instead).
 printf 'install-rust.sh channel %s\nversion %s\n' "$CHANNEL" "$VERSION" \
   > "${stage}/.prime-agent-install"
+if [ "$ANDROID" = "yes" ]; then
+  printf '%s\n' "$android_glibc_python" > "${stage}/.android-termux"
+fi
 fi
 
 # A lock left by the pre-takeover installer (name .prime-agent-rust-install.lock):
@@ -2930,6 +3047,20 @@ else
 # so the same sessions appear in both products. The env keeps the TS
 # product's default while allowing the usual overrides.
 export PRIME_AGENT_CODING_AGENT_DIR="${PRIME_AGENT_CODING_AGENT_DIR:-$HOME/.prime/agent}"
+# Android/Termux: the linux-arm64 payload is relinked to the Termux glibc
+# runtime. Clear the bionic LD_PRELOAD before execing any glibc process; the
+# marker names the Termux glibc Python that carries the kernel runtime.
+android_marker="$(dirname "$0")/../share/prime-agent/.android-termux"
+if [ -f "$android_marker" ]; then
+  unset LD_PRELOAD
+  if [ -z "${PRIME_AGENT_KERNEL_PYTHON:-}" ]; then
+    android_kernel_python="$(sed -n '1p' "$android_marker" 2>/dev/null || true)"
+    if [ -n "$android_kernel_python" ] && [ -x "$android_kernel_python" ]; then
+      PRIME_AGENT_KERNEL_PYTHON="$android_kernel_python"
+      export PRIME_AGENT_KERNEL_PYTHON
+    fi
+  fi
+fi
 # This daemon's OWN socket: the products share the store, NOT the daemon —
 # their daemon schema ids differ, so without this pin the Rust CLI would
 # treat the TypeScript daemon as stale and shut it down when idle. This
@@ -3151,6 +3282,29 @@ fi
 # this process's temporary prepend - so the pre-warm fix below captures the
 # incoming PATH first and the guidance compares against that.
 incoming_path="${PATH:-}"
+if [ "$ANDROID" = "yes" ]; then
+  step_start "Preparing the Python kernel"
+  if android_pip_out="$(prepare_android_kernel_python 2>&1)"; then
+    if bootstrap_out="$("$install_probe_launcher" --prime-agent-bootstrap 2>&1)"; then
+      step_ok "Kernel ready"
+      say "kernel pre-warmed: the first session's Python kernel is ready"
+      say "$bootstrap_out"
+    else
+      step_fail "Preparing the Python kernel" "the first session retries it"
+      note "! The kernel pre-warm failed; the install stands and the first session"
+      note "  retries it online:"
+      note "$bootstrap_out"
+    fi
+  else
+    step_fail "Preparing the Python kernel" "the first session retries it"
+    note "! Could not install the Python kernel packages into ${android_glibc_python}:"
+    printf '%s\n' "$android_pip_out" | tail -n 20 | while IFS= read -r android_pip_line; do
+      note "  ${android_pip_line}"
+    done
+    note "  Re-run this installer or install them with:"
+    todo "${android_glibc_python} -m pip install --upgrade ${share_dir}/prime-agent-runtime requests httpx pyyaml tomli python-dotenv pandas numpy scipy beautifulsoup4 lxml pydantic tyro pillow"
+  fi
+else
 # THE GUARD (the reviewer's finding): the prepend runs only when no uv
 # already answers on PATH - a working PATH uv is never shadowed by a stale
 # target file - and it serves the uv at the target (the product's ensure_uv
@@ -3226,6 +3380,7 @@ if uv_on_path \
 else
   note "! The kernel pre-warm was skipped (no uv); the first session sets the"
   note "  kernel up itself and needs the network once."
+fi
 fi
 
 # --- verify: the launcher must answer --version -----------------------------------

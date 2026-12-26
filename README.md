@@ -54,6 +54,17 @@ irm https://app.primeintellect.ai/prime-agent/install.ps1 | iex
 
 The Windows installer downloads the latest stable Windows x64 build and verifies its checksum before installation.
 
+### Android/Termux (aarch64)
+
+Android aarch64 Termux uses the `linux-arm64` payload relinked at install time against the Termux glibc runtime; no `aarch64-linux-android` artifact is published, and x86_64 or ARMv7 Android is not supported. Install the Termux glibc packages first, then run the installer command above:
+
+```bash
+pkg install glibc-repo
+pkg install glibc glibc-runner gcc-libs-glibc python-glibc python-pip-glibc
+```
+
+The installer detects Termux before the Linux glibc check, requires the files under `$PREFIX/glibc`, relinks the payload with `$PREFIX/glibc/bin/patchelf`, writes a launcher that clears `LD_PRELOAD` and points `PRIME_AGENT_KERNEL_PYTHON` at the Termux glibc Python, and installs `prime-agent-runtime`, the default Python packages, and bundled skills into that Python with pip. Set `PRIME_AGENT_TERMUX_GLIBC_DIR` if the glibc runtime lives somewhere else. Running the payload directly outside the launcher requires `unset LD_PRELOAD` first.
+
 ## Why Prime Agent
 
 Prime Agent combines a persistent Python control environment with durable harness state, so useful working context and reusable operating patterns can outlive a single chat window.
