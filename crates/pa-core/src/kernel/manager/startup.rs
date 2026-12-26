@@ -247,13 +247,16 @@ impl Inner {
         let protocol = match self.wait_for_ready(ready_rx, generation).await {
             Ok(protocol) => protocol,
             Err(error) => {
+                // @fork-change: isolate-kernel-venv | MODIFY | symbols=Inner::start | why=Invalidate the runtime probe memo before the stale start guard | ref=issue#141
+                // The child died or never reached ready, so the memoized runtime-ready
+                // result is stale: drop it before the stale guard. The exit watcher's
+                // cleanup bumps this start's generation before joining here, so a stale
+                // check first would skip invalidation and leave a false "ready" verdict.
+                crate::kernel::bootstrap::invalidate_runtime_probe_cache();
                 if self.start_stale(generation) {
                     // Never tear down a newer start's kernel.
                     return Err(error);
                 }
-                // The child died or never reached ready, so the memoized runtime-ready
-                // result is stale: drop it and let a startup retry re-probe.
-                crate::kernel::bootstrap::invalidate_runtime_probe_cache();
                 let can_retry_startup = !lock(&self.guarded).lifecycle.is_shut_down();
                 // Only the call that performed the cleanup may resurrect to
                 // idle; a concurrent kill()/teardown owns the state otherwise.
@@ -627,11 +630,89 @@ fn unix_signal_of(status: std::process::ExitStatus) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // @fork-change: isolate-kernel-venv | ADD | symbols=startup tests imports | why=Share the probe memo lock and bootstrap version writer with the stale-start test | ref=issue#141
+    #[cfg(unix)]
+    use crate::kernel::bootstrap::venv::{
+        kernel_ready, write_bootstrap_version_for_test, MEMO_STATE_LOCK,
+    };
     use crate::kernel::manager::ReplKernelManager;
     use crate::kernel::shared::KernelManagerOptions;
 
     fn manager() -> ReplKernelManager {
         ReplKernelManager::new(KernelManagerOptions::default())
+    }
+
+    // @fork-change: isolate-kernel-venv | ADD | symbols=failed_kernel_start_invalidates_the_probe_memo_before_the_stale_guard | why=Pin that a failed start drops the stale runtime-ready memo before the stale guard | ref=issue#141
+    /// A child that exits before the ready frame leaves a false runtime-ready verdict behind.
+    /// The exit watcher bumps this start's generation before the startup future handles the
+    /// failure, so invalidation must run before the stale check.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn failed_kernel_start_invalidates_the_probe_memo_before_the_stale_guard() {
+        #![allow(clippy::await_holding_lock)] // the process-global memo stays serialized across the child wait
+        use std::os::unix::fs::PermissionsExt;
+
+        let _memo_state = MEMO_STATE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let dir = tempfile::tempdir().unwrap();
+        let venv = dir.path().join("venv");
+        let rlm = venv.join("lib/python3.11/site-packages/rlm");
+        std::fs::create_dir_all(&rlm).unwrap();
+        std::fs::write(rlm.join("__init__.py"), "x = 1\n").unwrap();
+
+        let probe_python = dir.path().join("probe-python");
+        std::fs::write(&probe_python, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&probe_python, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_bootstrap_version_for_test(&venv, "sha256:test", &[]).unwrap();
+        let probe_python = probe_python.to_string_lossy().to_string();
+
+        crate::kernel::bootstrap::invalidate_runtime_probe_cache();
+        assert!(kernel_ready(&probe_python, &venv, "sha256:test", &[]));
+        let memo = venv.join(crate::kernel::bootstrap::DISK_MEMO_FILE);
+        assert!(memo.exists(), "the ready probe published the disk memo");
+
+        let started = dir.path().join("started");
+        let exit = dir.path().join("exit");
+        let kernel = dir.path().join("kernel");
+        std::fs::write(
+            &kernel,
+            format!(
+                "#!/bin/sh\n: > {started:?}\nwhile [ ! -f {exit:?} ]; do sleep 0.01; done\nexit 1\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&kernel, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let manager = ReplKernelManager::new(KernelManagerOptions {
+            python: Some(kernel),
+            ..Default::default()
+        });
+        let start = tokio::spawn({
+            let manager = manager.clone();
+            async move { manager.start(KernelStartOptions::default()).await }
+        });
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while !started.exists() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the fake kernel did not start"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        // The exit watcher's cleanup bumps the generation for this very start.
+        lock(&manager.inner.guarded).lifecycle.invalidate_starts();
+        std::fs::write(&exit, b"go").unwrap();
+
+        let error = start
+            .await
+            .expect("the startup task joins")
+            .expect_err("the child exits before ready");
+        assert!(
+            !memo.exists(),
+            "a failed start must drop the stale memo: {error}"
+        );
     }
 
     #[test]
