@@ -1,7 +1,7 @@
 # self-hosted-catalog
 
 ## Status
-Planned; extract from `upstream/main` `1e2bfc6b2`.
+Implemented on `self-hosted-catalog` (branched from `upstream/main` `1e2bfc6b2`); commit `409d50f91 feat(catalog): self-host the catalog source and refresh snapshots`.
 
 ## Purpose
 Use the fork-owned pre-curated model catalog source and keep running sessions in sync with refreshed snapshots.

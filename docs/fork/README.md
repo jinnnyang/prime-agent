@@ -19,10 +19,10 @@ Every feature branch is developed from `upstream-main` and can be selected indep
 | --- | --- | --- | --- | --- |
 | [`fork-release`](branches/fork-release.md) | active | `upstream-main` | Fork-owned stable/nightly releases, CI/toolchain baseline, and install/update from fork release assets | none |
 | [`docker-support`](branches/docker-support.md) | implemented | `upstream-main` | Long-running Docker sandbox image, host launchers/shell integration, and offline launcher tests | optional: `fork-release` |
-| [`self-hosted-catalog`](branches/self-hosted-catalog.md) | planned | `upstream-main` | Fork-owned model catalog source, fresh providers, and snapshot reload | none |
-| [`remove-mandatory-login`](branches/remove-mandatory-login.md) | planned | `upstream-main` | Provider-first onboarding without mandatory Prime account login | none |
+| [`self-hosted-catalog`](branches/self-hosted-catalog.md) | implemented | `upstream-main` | Fork-owned model catalog source, fresh providers, and snapshot reload | none |
+| [`remove-mandatory-login`](branches/remove-mandatory-login.md) | implemented | `upstream-main` | Provider-first onboarding without mandatory Prime account login | none |
 | [`isolate-kernel-venv`](branches/isolate-kernel-venv.md) | planned | `upstream-main` | Versioned kernel venv store and reliable uv/project-boundary resolution | none |
-| [`native-windows-runtime`](branches/native-windows-runtime.md) | planned | `upstream-main` | Native Windows clipboard, ACP pipe handling, and test parity | optional: `isolate-kernel-venv` |
+| [`native-windows-runtime`](branches/native-windows-runtime.md) | implemented | `upstream-main` | Native Windows clipboard, ACP pipe handling, and test parity | optional: `isolate-kernel-venv` |
 | [`preserve-session-history`](branches/preserve-session-history.md) | planned | `upstream-main` | Durable session writes, ACP transcript replay, and session close cleanup | optional: `native-windows-runtime` |
 
 `Base` is the branch the weekly rebase replays onto. `Composes with` is an optional merge-order or compatibility hint, not a hard dependency. Only branches whose Status is `active` are rebased; `planned` branches that do not exist yet and `candidate` entries are skipped.

@@ -1,7 +1,7 @@
 # native-windows-runtime
 
 ## Status
-Planned; extract from `upstream/main` `1e2bfc6b2`.
+Implemented on `native-windows-runtime` (branched from `upstream/main` `1e2bfc6b2`); commit `8c6a8da44 fix(windows): native Windows runtime parity`.
 
 ## Purpose
 Make the native Windows runtime match Unix behavior for clipboard, ACP process handles, and test parity.

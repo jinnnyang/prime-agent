@@ -1,7 +1,7 @@
 # remove-mandatory-login
 
 ## Status
-Planned; extract from `upstream/main` `1e2bfc6b2`.
+Implemented on `remove-mandatory-login` (branched from `upstream/main` `1e2bfc6b2`); commit `9f145ccff feat(onboarding): make first-run onboarding provider-first`.
 
 ## Purpose
 Make first-run onboarding provider-first and usable without requiring a Prime account login.
