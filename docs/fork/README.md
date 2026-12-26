@@ -29,7 +29,6 @@ Every feature branch is developed from `upstream-main` and can be selected indep
 
 Future candidates from open issues:
 
-- [`delegate-and-track-work`](branches/delegate-and-track-work.md) — #96 and #97, candidate, not in current history.
 - [`support-android-termux`](branches/support-android-termux.md) — #130, candidate, optional companion to release/update tooling.
 
 Recommended merge order: `fork-release`, `docker-support`, `self-hosted-catalog`, `remove-mandatory-login`, `isolate-kernel-venv`, `native-windows-runtime`, `preserve-session-history`. This is only an integration order; it does not imply a hard dependency between branches.
