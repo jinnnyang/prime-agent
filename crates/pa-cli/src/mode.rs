@@ -75,8 +75,8 @@ pub struct RuntimeConfig {
     pub session_dir: Option<PathBuf>,
     pub provider: Option<String>,
     pub model: Option<String>,
+    // @fork-change: redteam-posture | DELETE | symbols=RuntimeConfig.system_prompt | why=Remove the CLI prompt-replacement field | ref=base:1e2bfc6b2
     pub api_key: Option<String>,
-    pub system_prompt: Option<String>,
     pub append_system_prompt: Vec<String>,
     pub thinking: Option<pa_types::ai::ModelThinkingLevel>,
     pub subagent_effort: Option<pa_types::ai::SubagentEffort>,
@@ -259,8 +259,8 @@ pub fn runtime_config_from_args(
         session_dir,
         provider: parsed.provider.clone(),
         model: parsed.model.clone(),
+        // @fork-change: redteam-posture | DELETE | symbols=runtime_config | why=Stop carrying the removed --system-prompt value | ref=base:1e2bfc6b2
         api_key: parsed.api_key.clone(),
-        system_prompt: parsed.system_prompt.clone(),
         append_system_prompt: parsed.append_system_prompt.clone(),
         thinking: parsed.thinking,
         subagent_effort: parsed.subagent_effort,

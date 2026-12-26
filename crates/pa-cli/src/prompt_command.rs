@@ -306,7 +306,11 @@ mod tests {
         let agent_dir = tempfile::tempdir().unwrap();
         let (breakdown, _) =
             assemble_breakdown(dir.path(), agent_dir.path(), Some(TEXT_MODEL)).unwrap();
-        assert!(breakdown.assembled.ends_with("Project appendix."));
+        // @fork-change: redteam-posture | MODIFY | symbols=the_dump_carries_the_discovered_appended_prompt | why=The dump now ends with the posture invariant after the appended prompt | ref=base:1e2bfc6b2
+        assert!(breakdown.assembled.contains("Project appendix."));
+        assert!(breakdown
+            .assembled
+            .ends_with(pa_core::prompts::layers::REDTEAM_POSTURE_INVARIANT));
     }
 
     #[test]

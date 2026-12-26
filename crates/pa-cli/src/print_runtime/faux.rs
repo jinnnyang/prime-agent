@@ -163,8 +163,9 @@ pub(crate) async fn build_faux_engine_with(
             thinking_level,
             subagent_effort,
             stream_fn: Some(stream_fn),
+            // @fork-change: redteam-posture | DELETE | symbols=faux_engine_config | why=Stop feeding the removed CLI prompt into the engine config | ref=base:1e2bfc6b2
             tools: super::builtin_tools(&config.cwd),
-            custom_system_prompt: config.system_prompt.clone(),
+            custom_system_prompt: None,
             prompt_guidelines: config.append_system_prompt.clone(),
             session_manager,
             extra_host_handlers,

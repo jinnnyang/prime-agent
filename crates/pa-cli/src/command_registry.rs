@@ -439,11 +439,8 @@ const TOP_LEVEL_OPTION_GROUPS: &[OptionGroup] = &[
     },
     OptionGroup {
         heading: "Prompt options",
+        // @fork-change: redteam-posture | DELETE | symbols=prompt_options | why=Remove the --system-prompt help entry | ref=base:1e2bfc6b2
         options: &[
-            (
-                "--system-prompt <text>",
-                "Replace the default system prompt",
-            ),
             (
                 "--append-system-prompt <text>",
                 "Append to the system prompt (repeatable)",

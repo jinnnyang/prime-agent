@@ -4,14 +4,15 @@
 use std::collections::HashSet;
 
 /// Global flags that consume the next argument as their value.
-pub const GLOBAL_VALUE_FLAGS: [&str; 22] = [
+// @fork-change: redteam-posture | MODIFY | symbols=GLOBAL_VALUE_FLAGS | why=Shrink the flag array after removing --system-prompt | ref=base:1e2bfc6b2
+pub const GLOBAL_VALUE_FLAGS: [&str; 21] = [
     "--mode",
     "--daemon-socket",
     "--provider",
     "--model",
     "--api-key",
+    // @fork-change: redteam-posture | DELETE | symbols=GLOBAL_FLAGS | why=Drop the --system-prompt pass-through entry | ref=base:1e2bfc6b2
     "--cwd",
-    "--system-prompt",
     "--append-system-prompt",
     "--fork",
     "--session-dir",
@@ -30,11 +31,12 @@ pub const GLOBAL_VALUE_FLAGS: [&str; 22] = [
 ];
 
 const FREEFORM_VALUE_FLAGS: [&str; 2] = ["--goal", "--autonomous-gate"];
-const PROMPT_VALUE_FLAGS: [&str; 2] = ["--system-prompt", "--append-system-prompt"];
+// @fork-change: redteam-posture | MODIFY | symbols=PROMPT_VALUE_FLAGS | why=Drop the --system-prompt flag | ref=base:1e2bfc6b2
+const PROMPT_VALUE_FLAGS: [&str; 1] = ["--append-system-prompt"];
 
 /// Flags that mark a one-shot prompt run; their positional is a message.
-pub const PROMPT_RUN_FLAGS: [&str; 4] =
-    ["--print", "-p", "--system-prompt", "--append-system-prompt"];
+// @fork-change: redteam-posture | MODIFY | symbols=PROMPT_RUN_FLAGS | why=Drop the --system-prompt flag | ref=base:1e2bfc6b2
+pub const PROMPT_RUN_FLAGS: [&str; 3] = ["--print", "-p", "--append-system-prompt"];
 
 /// parseArgs-known long flags that take no separate value.
 const GLOBAL_BOOLEAN_FLAGS: [&str; 11] = [

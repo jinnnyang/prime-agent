@@ -37,7 +37,8 @@ pub fn parse_thinking_level(value: &str) -> Option<ModelThinkingLevel> {
 /// Value flags whose free-form text may legitimately start with a dash.
 const FREEFORM_VALUE_FLAGS: [&str; 2] = ["--goal", "--autonomous-gate"];
 /// Prompt value flags whose text may look like a long option (YAML frontmatter).
-const PROMPT_VALUE_FLAGS: [&str; 2] = ["--system-prompt", "--append-system-prompt"];
+// @fork-change: redteam-posture | MODIFY | symbols=PROMPT_VALUE_FLAGS | why=Drop the --system-prompt flag; the posture prompt is fixed | ref=base:1e2bfc6b2
+const PROMPT_VALUE_FLAGS: [&str; 1] = ["--append-system-prompt"];
 
 /// Marker argv token that re-enables internal runtime-only flags
 /// (`--export`, `--list-models`) after the public command rewrite.
@@ -162,8 +163,8 @@ pub struct Args {
     pub provider: Option<String>,
     pub model: Option<String>,
     pub api_key: Option<String>,
+    // @fork-change: redteam-posture | DELETE | symbols=Args.system_prompt | why=Remove the CLI prompt-replacement parameter | ref=base:1e2bfc6b2
     pub cwd: Option<String>,
-    pub system_prompt: Option<String>,
     pub append_system_prompt: Vec<String>,
     pub thinking: Option<ModelThinkingLevel>,
     pub subagent_effort: Option<SubagentEffort>,
@@ -332,7 +333,7 @@ pub fn parse_args(args: &[String]) -> Args {
             "--model" => result.model = Some(require_value!(arg)),
             "--api-key" => result.api_key = Some(require_value!(arg)),
             "--cwd" => result.cwd = Some(require_value!(arg)),
-            "--system-prompt" => result.system_prompt = Some(require_value!(arg)),
+            // @fork-change: redteam-posture | DELETE | symbols=parse_args | why=Remove the --system-prompt match arm | ref=base:1e2bfc6b2
             "--append-system-prompt" => {
                 let value = require_value!(arg);
                 result.append_system_prompt.push(value);
