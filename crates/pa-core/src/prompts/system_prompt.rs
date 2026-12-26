@@ -134,12 +134,14 @@ pub fn build_system_prompt(options: &BuildSystemPromptOptions) -> String {
 pub fn system_prompt_breakdown(options: &BuildSystemPromptOptions) -> SystemPromptBreakdown {
     let mut segments: Vec<PromptSegment> = Vec::new();
 
-    // The static prefix: the user's replacement prompt, or the layered files.
+    // @fork-change: redteam-posture | MODIFY | symbols=system_prompt_breakdown | why=The replacement prompt now only comes from the discovered SYSTEM.md | ref=base:1e2bfc6b2
+    // The static prefix: the discovered SYSTEM.md replacement prompt, or the layered files.
     match options.resources.system_prompt.as_deref() {
         Some(custom) if !custom.is_empty() => {
             segments.push(PromptSegment::static_segment(
+                // @fork-change: redteam-posture | MODIFY | symbols=system_prompt_breakdown | why=Rename the replacement segment source to its file origin | ref=base:1e2bfc6b2
                 "custom",
-                "--system-prompt",
+                "SYSTEM.md",
                 custom.to_string(),
             ));
         }

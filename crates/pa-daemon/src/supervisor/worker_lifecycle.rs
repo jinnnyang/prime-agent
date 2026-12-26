@@ -292,7 +292,7 @@ impl Supervisor {
             // respawned child keeps its provenance (its ledger
             // re-registers idempotently either way).
             "spawnedByRequestId",
-            "systemPrompt",
+            // @fork-change: redteam-posture | DELETE | symbols=durable_create_keys | why=Drop the systemPrompt key from respawn preservation | ref=base:1e2bfc6b2
             "appendSystemPrompt",
             // The session's explicit delegation effort: a dropped key
             // respawns the child without its prompt layer.

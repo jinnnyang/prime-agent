@@ -1,0 +1,1 @@
+- Replaced the fixed prompt posture with an unconditional redteam harness posture, added refusal detection with an evolving retry ladder and cross-model routing, and removed the `--system-prompt` override so the harness prompt is fixed.

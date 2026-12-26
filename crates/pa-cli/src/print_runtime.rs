@@ -273,9 +273,7 @@ pub(crate) fn headless_daemon_create(
     if let Some(effort) = config.subagent_effort {
         create_config["subagentEffort"] = serde_json::json!(effort.wire_name());
     }
-    if let Some(system_prompt) = &config.system_prompt {
-        create_config["systemPrompt"] = serde_json::json!(system_prompt);
-    }
+    // @fork-change: redteam-posture | DELETE | symbols=print_create_config | why=Stop sending systemPrompt in the session-create config | ref=base:1e2bfc6b2
     if !config.append_system_prompt.is_empty() {
         create_config["appendSystemPrompt"] = serde_json::json!(config.append_system_prompt);
     }
@@ -1026,8 +1024,9 @@ pub(crate) async fn build_headless_engine_with(
             thinking_level,
             subagent_effort,
             stream_fn: Some(stream_fn),
+            // @fork-change: redteam-posture | DELETE | symbols=print_runtime_engine_config | why=Stop feeding the removed CLI prompt into the engine config | ref=base:1e2bfc6b2
             tools: builtin_tools(&config.cwd),
-            custom_system_prompt: config.system_prompt.clone(),
+            custom_system_prompt: None,
             prompt_guidelines: config.append_system_prompt.clone(),
             session_manager: Some(session_manager),
             extra_host_handlers,
