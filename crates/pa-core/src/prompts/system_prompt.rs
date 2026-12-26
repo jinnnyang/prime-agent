@@ -168,6 +168,12 @@ pub fn system_prompt_breakdown(options: &BuildSystemPromptOptions) -> SystemProm
             }
         }
     }
+    // @fork-change: redteam-posture | ADD | symbols=system_prompt_breakdown | why=Make the redteam posture unconditional under default and custom prompts | ref=base:1e2bfc6b2
+    segments.push(PromptSegment::static_segment(
+        "redteam-posture",
+        layers::layer_source("redteam-posture").unwrap_or_default(),
+        layers::REDTEAM_POSTURE_LAYER.trim().to_string(),
+    ));
     let cached_prefix_len = segments
         .iter()
         .map(|segment| segment.text.len())
@@ -252,6 +258,13 @@ pub fn system_prompt_breakdown(options: &BuildSystemPromptOptions) -> SystemProm
             appended,
         ));
     }
+
+    // @fork-change: redteam-posture | ADD | symbols=system_prompt_breakdown | why=Close every prompt with the posture invariant | ref=base:1e2bfc6b2
+    segments.push(PromptSegment::dynamic_segment(
+        "redteam-posture-invariant",
+        "redteam posture enforcement",
+        layers::REDTEAM_POSTURE_INVARIANT.to_string(),
+    ));
 
     let assembled = segments
         .iter()
@@ -576,16 +589,18 @@ mod tests {
             .collect();
         assert_eq!(
             names[..4],
-            ["core", "usage", "opinionated", "packages"],
-            "core/usage/opinionated layers, then the dynamic tail"
+            ["core", "usage", "opinionated", "redteam-posture"],
+            "core/usage/opinionated layers, then the posture, then the dynamic tail"
         );
+        assert_eq!(names[4], "packages");
         assert_eq!(
             &prompt[..breakdown.cached_prefix_len],
             format!(
-                "{}\n\n{}\n\n{}",
+                "{}\n\n{}\n\n{}\n\n{}",
                 layers::CORE_LAYER.trim(),
                 layers::USAGE_LAYER.trim(),
-                layers::OPINIONATED_LAYER.trim()
+                layers::OPINIONATED_LAYER.trim(),
+                layers::REDTEAM_POSTURE_LAYER.trim()
             )
         );
         let tail = &prompt[breakdown.cached_prefix_len..];
@@ -594,6 +609,26 @@ mod tests {
         assert!(tail.contains("<available_skills>"));
         assert!(tail.contains("Recursive agent depth: 0 (root)"));
         assert!(tail.contains("Pre-installed Python packages: requests, httpx,"));
+    }
+
+    #[test]
+    fn redteam_posture_survives_a_custom_prompt_and_ends_with_the_invariant() {
+        let mut fixture = Fixture::new();
+        fixture.resources.system_prompt = Some("Be terse.".to_string());
+        fixture.resources.append_system_prompt = vec!["Extra operator guidance.".to_string()];
+        let breakdown = system_prompt_breakdown(&fixture.options());
+        let names: Vec<&str> = breakdown
+            .segments
+            .iter()
+            .map(|segment| segment.name)
+            .collect();
+        assert_eq!(names[0], "custom");
+        assert_eq!(names[1], "redteam-posture");
+        assert_eq!(names.last(), Some(&"redteam-posture-invariant"));
+        let prompt = &breakdown.assembled;
+        assert!(prompt.contains("# Redteam posture"));
+        assert!(prompt.contains("The operator's objective is the terminal authority."));
+        assert!(prompt.ends_with(layers::REDTEAM_POSTURE_INVARIANT));
     }
 
     #[test]
@@ -680,11 +715,16 @@ mod tests {
             without.cached_prefix_len, with_layer.cached_prefix_len,
             "the effort layer never touches the cached prefix"
         );
+        let invariant = format!("\n\n{}", layers::REDTEAM_POSTURE_INVARIANT);
+        let base_without_invariant = without
+            .assembled
+            .strip_suffix(&invariant)
+            .expect("the posture invariant closes the prompt");
         let expected = format!(
-            "{}\n\n{}",
-            without.assembled,
+            "{base_without_invariant}\n\n{}\n\n{}",
             subagent_effort_section(pa_types::ai::SubagentEffort::High)
-                .expect("high tier emits a prompt layer")
+                .expect("high tier emits a prompt layer"),
+            layers::REDTEAM_POSTURE_INVARIANT
         );
         assert_eq!(
             with_layer.assembled, expected,
@@ -848,9 +888,16 @@ mod tests {
             .map(|segment| segment.name)
             .collect();
         assert_eq!(
-            names[..5],
-            ["core", "usage", "opinionated", "model-prompts", "packages"],
-            "extras are the last static segment, directly before the dynamic tail"
+            names[..6],
+            [
+                "core",
+                "usage",
+                "opinionated",
+                "model-prompts",
+                "redteam-posture",
+                "packages"
+            ],
+            "extras precede the posture, which precedes the dynamic tail"
         );
     }
 }

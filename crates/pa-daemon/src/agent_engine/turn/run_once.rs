@@ -24,10 +24,12 @@ impl AgentSessionEngine {
             .get_provider_failover_policy()
     }
 
+    // @fork-change: redteam-posture | MODIFY | symbols=failover_candidates | why=Append the explicit refusal model pool across model ids and providers | ref=base:1e2bfc6b2
     /// The failover chain for `model`: the other auth-configured providers
     /// serving the same model id, in catalog order after the current one,
-    /// filtered by the daemon model allowlist. Faux-script sessions never
-    /// fail over.
+    /// followed by the explicit `PRIME_AGENT_REFUSAL_MODEL_POOL` selectors
+    /// (across model ids and providers), filtered by the daemon model
+    /// allowlist. Faux-script sessions never fail over.
     pub(super) fn failover_candidates(
         &self,
         model: &pa_types::ai::Model,
@@ -40,7 +42,25 @@ impl AgentSessionEngine {
             pa_core::models::ModelRegistry::create(auth, self.config.agent_dir.join("models.json"));
         let available: Vec<pa_types::ai::Model> =
             registry.get_available().into_iter().cloned().collect();
-        let candidates = pa_core::models::failover_candidates(model, &available);
+        let mut candidates = pa_core::models::failover_candidates(model, &available);
+        let pool: Vec<String> = std::env::var("PRIME_AGENT_REFUSAL_MODEL_POOL")
+            .map(|value| {
+                value
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|selector| !selector.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        for candidate in pa_core::models::refusal_fallback_candidates(model, &available, &pool) {
+            let duplicate = candidates.iter().any(|existing| {
+                existing.provider == candidate.provider && existing.id == candidate.id
+            });
+            if !duplicate {
+                candidates.push(candidate);
+            }
+        }
         match crate::model_allowlist::load(&self.cwd(), &self.config.agent_dir) {
             DaemonAllowlist::Unrestricted => candidates,
             DaemonAllowlist::Allowed(patterns) => candidates

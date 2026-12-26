@@ -35,10 +35,11 @@ pub use prime_inference::{
     is_private_prime_inference_model, is_private_prime_inference_model_id,
     private_prime_inference_models, PRIME_INFERENCE_BASE_URL,
 };
+// @fork-change: redteam-posture | MODIFY | symbols=refusal_fallback_candidates | why=Re-export the refusal model-pool resolver | ref=base:1e2bfc6b2
 pub use resolver::{
     build_fallback_model, failover_candidates, find_exact_model_reference_match,
     find_initial_model, find_preferred_default_model, find_startup_model, first_fallback_model,
-    resolve_cli_model, InitialModelOptions, ResolveCliModelResult,
+    refusal_fallback_candidates, resolve_cli_model, InitialModelOptions, ResolveCliModelResult,
     PRIME_INFERENCE_DEFAULT_MODEL_ID,
 };
 pub use session_restore::{

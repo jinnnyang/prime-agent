@@ -54,6 +54,31 @@ fn failover_candidates_order_by_catalog_after_current() {
     assert!(candidates.iter().all(|model| model.provider != "zai"));
 }
 
+// @fork-change: redteam-posture | ADD | symbols=refusal_fallback_candidates_follow_pool_order_across_model_ids | why=Lock the refusal fallback pool ordering across model ids and providers | ref=base:1e2bfc6b2
+#[test]
+fn refusal_fallback_candidates_follow_pool_order_across_model_ids() {
+    let catalog = catalog();
+    let current = model("anthropic", "claude-sonnet-4-5", "Sonnet");
+    let pool = vec![
+        "openrouter/openai/gpt-4o".to_string(),
+        "prime-inference/z-ai/glm-5.3".to_string(),
+        "anthropic/claude-sonnet-4-5".to_string(),
+        "missing/model".to_string(),
+    ];
+    let candidates = refusal_fallback_candidates(&current, &catalog, &pool);
+    assert_eq!(
+        candidates
+            .iter()
+            .map(|model| format!("{}/{}", model.provider, model.id))
+            .collect::<Vec<_>>(),
+        vec![
+            "openrouter/openai/gpt-4o".to_string(),
+            "prime-inference/z-ai/glm-5.3".to_string(),
+        ]
+    );
+    assert!(refusal_fallback_candidates(&current, &catalog, &[]).is_empty());
+}
+
 #[test]
 fn exact_and_fuzzy_matching() {
     let catalog = catalog();

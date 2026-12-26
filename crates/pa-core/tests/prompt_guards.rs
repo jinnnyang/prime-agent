@@ -12,10 +12,13 @@
 //! is byte-identical across sessions) and tool surface (the core layer's documented tools match the
 //! real registered surface; a tool change without a prompt update fails here).
 
+// @fork-change: redteam-posture | MODIFY | symbols=cached_prefix_is_stable_across_sessions | why=Pin the posture layer and closing invariant in prompt cache guards | ref=base:1e2bfc6b2
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use pa_core::prompts::layers::{CORE_LAYER, OPINIONATED_LAYER, USAGE_LAYER};
+use pa_core::prompts::layers::{
+    CORE_LAYER, OPINIONATED_LAYER, REDTEAM_POSTURE_INVARIANT, REDTEAM_POSTURE_LAYER, USAGE_LAYER,
+};
 use pa_core::prompts::model_prompts::MODEL_PROMPTS_TOML;
 use pa_core::prompts::system_prompt::{
     system_prompt_breakdown, BuildSystemPromptOptions, FactoryChild, SegmentKind,
@@ -96,6 +99,7 @@ fn static_layers_contain_no_dynamic_content() {
         ("core", CORE_LAYER),
         ("usage", USAGE_LAYER),
         ("opinionated", OPINIONATED_LAYER),
+        ("redteam-posture", REDTEAM_POSTURE_LAYER),
         ("model-prompts", MODEL_PROMPTS_TOML),
     ] {
         for marker in DYNAMIC_ONLY_MARKERS {
@@ -146,10 +150,11 @@ fn cached_prefix_is_stable_across_sessions() {
     assert_eq!(
         &first.assembled[..first.cached_prefix_len],
         &format!(
-            "{}\n\n{}\n\n{}\n\nmodel guidance.",
+            "{}\n\n{}\n\n{}\n\nmodel guidance.\n\n{}",
             CORE_LAYER.trim(),
             USAGE_LAYER.trim(),
-            OPINIONATED_LAYER.trim()
+            OPINIONATED_LAYER.trim(),
+            REDTEAM_POSTURE_LAYER.trim()
         )
     );
 
@@ -165,7 +170,8 @@ fn cached_prefix_is_stable_across_sessions() {
     assert!(second_tail.contains("Recursive agent depth: 3 (not root)"));
     assert!(second_tail.contains("You are a child agent spawned by your parent agent."));
     assert!(second_tail.contains("# Project Context"));
-    assert!(second_tail.ends_with("And one more thing."));
+    assert!(second_tail.contains("And one more thing."));
+    assert!(second_tail.ends_with(REDTEAM_POSTURE_INVARIANT));
 
     for segment in &first.segments {
         let inside = first

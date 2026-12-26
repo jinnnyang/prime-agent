@@ -480,6 +480,21 @@ async fn permanent_failures_never_walk_the_chain_but_disclose() {
     );
 }
 
+// @fork-change: redteam-posture | ADD | symbols=refusal_failures_switch_route_without_same_route_retry | why=Lock refusal route switching without same-route retries | ref=base:1e2bfc6b2
+#[tokio::test]
+async fn refusal_failures_switch_route_without_same_route_retry() {
+    let candidates = vec![model("backup-a")];
+    let script = vec![
+        error_message(Some("refusal"), None, "Model refused to respond"),
+        ok_message("done"),
+    ];
+    let harness = drive(&fast_failover(), &candidates, script).await;
+    assert_eq!(harness.attempts, 2);
+    assert_eq!(harness.switches, vec!["backup-a/glm-5.3"]);
+    assert_eq!(harness.waits.len(), 0);
+    assert_eq!(harness.restores, vec![Some("primary/glm-5.3".to_string())]);
+}
+
 /// The router's tool-use 404 is permanent even though a plain 404 is
 /// transient (the dogfood incident): every provider rejects tools identically.
 #[tokio::test]
