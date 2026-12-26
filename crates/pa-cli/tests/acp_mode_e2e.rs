@@ -2703,10 +2703,8 @@ fn kernel_python() -> Option<std::path::PathBuf> {
         );
         return Some(explicit);
     }
-    let candidate = std::path::PathBuf::from(std::env::var("HOME").map_or_else(
-        |_| "/home/ubuntu/.prime/agent/kernel-venv/bin/python".to_string(),
-        |home| format!("{home}/.prime/agent/kernel-venv/bin/python"),
-    ));
+    // @fork-change: isolate-kernel-venv | MODIFY | symbols=kernel_python | why=Resolve the default ACP e2e kernel interpreter through the bootstrap venv layout | ref=issue#146
+    let candidate = default_kernel_python();
     if candidate.exists() {
         return Some(candidate);
     }
@@ -2715,6 +2713,14 @@ fn kernel_python() -> Option<std::path::PathBuf> {
         candidate.display()
     );
     None
+}
+
+// @fork-change: isolate-kernel-venv | ADD | symbols=default_kernel_python | why=Resolve the default ACP e2e kernel interpreter through the bootstrap venv layout | ref=issue#146
+/// The bootstrap venv's interpreter for this platform. The product helper owns
+/// the layout (`bin/python` on unix, `Scripts/python.exe` on Windows) and honors
+/// `PRIME_AGENT_KERNEL_VENV`, so the test finds the same venv the daemon writes.
+fn default_kernel_python() -> std::path::PathBuf {
+    pa_core::kernel::bootstrap::kernel_venv_python(&pa_core::kernel::bootstrap::kernel_venv_dir())
 }
 
 /// The namespaced prime-agent payload of one session/update frame.
@@ -4491,5 +4497,23 @@ fn acp_cancel_while_an_awaited_bash_snapshot_holds_the_settle() {
         cancelled_at.elapsed() < Duration::from_secs(15),
         "the cancelled prompt wedged on the awaited bash snapshot ({:?})",
         cancelled_at.elapsed()
+    );
+}
+
+// @fork-change: isolate-kernel-venv | ADD | symbols=default_kernel_python_matches_the_bootstrap_venv_layout | why=Pin the default ACP e2e interpreter path to the bootstrap venv layout | ref=issue#146
+#[test]
+fn default_kernel_python_matches_the_bootstrap_venv_layout() {
+    let python = default_kernel_python();
+    #[cfg(windows)]
+    assert!(
+        python.ends_with(std::path::Path::new("Scripts").join("python.exe")),
+        "{}",
+        python.display()
+    );
+    #[cfg(not(windows))]
+    assert!(
+        python.ends_with(std::path::Path::new("bin").join("python")),
+        "{}",
+        python.display()
     );
 }

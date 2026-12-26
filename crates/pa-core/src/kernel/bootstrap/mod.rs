@@ -15,6 +15,9 @@ use std::sync::{Arc, Mutex};
 use anyhow::anyhow;
 
 use dir_lock::acquire_bootstrap_lock;
+// @fork-change: isolate-kernel-venv | ADD | symbols=DISK_MEMO_FILE | why=Expose the disk memo path to the stale-start invalidation test | ref=issue#141
+#[cfg(all(test, unix))]
+pub(crate) use disk_memo::DISK_MEMO_FILE;
 pub use runtime_code::{
     build_rlm_bootstrap_code, parse_unavailable_python_skills, UnavailablePythonSkills,
     PYTHON_SKILL_IMPORT_ERROR_REPORT_MARKER,
@@ -388,8 +391,12 @@ async fn ensure_kernel_venv(
     }
     .await;
     drop(release_lock);
-    options.report("✓ ready");
-    result.map_err(|error| format_bootstrap_failure(&error))
+    // @fork-change: isolate-kernel-venv | MODIFY | symbols=ensure_kernel_venv | why=Report the completion line only after the bootstrap succeeded | ref=issue#118
+    let result = result.map_err(|error| format_bootstrap_failure(&error));
+    if result.is_ok() {
+        options.report("✓ ready");
+    }
+    result
 }
 
 /// The venv's directory denies writes to this user, so the bootstrap lock cannot be

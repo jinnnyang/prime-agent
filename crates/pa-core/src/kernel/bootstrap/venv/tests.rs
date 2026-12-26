@@ -3,11 +3,11 @@
 //! probe memo oracles, and the skill-sync batching.
 #[test]
 fn windows_executable_candidates_default_order() {
+    // @fork-change: isolate-kernel-venv | MODIFY | symbols=windows_executable_candidates_default_order | why=The bare extensionless name is no longer a Windows candidate | ref=issue#49
     assert_eq!(
         windows_executable_candidates("uv", None),
         vec![
-            "uv".to_string(),
-            "uv.COM".into(),
+            "uv.COM".to_string(),
             "uv.EXE".into(),
             "uv.BAT".into(),
             "uv.CMD".into()
@@ -17,9 +17,10 @@ fn windows_executable_candidates_default_order() {
 
 #[test]
 fn windows_executable_candidates_follows_pathext_order() {
+    // @fork-change: isolate-kernel-venv | MODIFY | symbols=windows_executable_candidates_follows_pathext_order | why=The bare extensionless name is no longer a Windows candidate | ref=issue#49
     assert_eq!(
         windows_executable_candidates("uv", Some(".FOO;.EXE;.BAT")),
-        vec!["uv".to_string(), "uv.exe".into(), "uv.bat".into()]
+        vec!["uv.exe".to_string(), "uv.bat".into()]
     );
 }
 
@@ -29,11 +30,11 @@ fn windows_executable_candidates_skips_suffix_and_duplicates() {
         windows_executable_candidates("uv.exe", Some(".EXE;.BAT")),
         vec!["uv.exe".to_string()]
     );
+    // @fork-change: isolate-kernel-venv | MODIFY | symbols=windows_executable_candidates_skips_suffix_and_duplicates | why=The bare extensionless name is no longer a Windows candidate | ref=issue#49
     assert_eq!(
         windows_executable_candidates("node", Some("")),
         vec![
-            "node".to_string(),
-            "node.COM".into(),
+            "node.COM".to_string(),
             "node.EXE".into(),
             "node.BAT".into(),
             "node.CMD".into()
@@ -90,9 +91,8 @@ fn skill(import_name: &str, path: &str, hash: &str) -> BootstrapPythonSkill {
         pyproject_hash: hash.to_string(),
     }
 }
-/// The probe-memo state is process-global: every test that touches it
-/// serializes so one test's invalidation cannot clear another's verdicts.
-static MEMO_STATE_LOCK: Mutex<()> = Mutex::new(());
+
+// @fork-change: isolate-kernel-venv | DELETE | symbols=MEMO_STATE_LOCK | why=The probe memo test lock moved to probe.rs so the startup test can share it | ref=issue#141
 
 /// Collect every `.runtime-probe-memo.json` under `root` (the override
 /// boundary pin: the override path must create none).
@@ -600,6 +600,77 @@ fn lock_env() -> std::sync::MutexGuard<'static, ()> {
     crate::packages::test_support::ENV_MUTEX
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+// @fork-change: isolate-kernel-venv | ADD | symbols=a_failed_bootstrap_never_reports_ready | why=Pin that a failed bootstrap never reports ready | ref=issue#118
+/// A bootstrap that fails never reports the completion line: `✓ ready`
+/// before the failure is what made the missing-uv report read as a success.
+#[cfg(unix)]
+#[test]
+fn a_failed_bootstrap_never_reports_ready() {
+    let _guard = lock_env();
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let package = dir.path().join("package");
+    let runtime = package.join("prime-agent-runtime");
+    let rlm = runtime.join("src").join("rlm");
+    std::fs::create_dir_all(&rlm).unwrap();
+    std::fs::write(
+        runtime.join("pyproject.toml"),
+        "[project]\nname = 'prime-agent-runtime'\n",
+    )
+    .unwrap();
+    std::fs::write(rlm.join("__init__.py"), "").unwrap();
+    std::fs::write(rlm.join("repl.py"), "").unwrap();
+    let venv = dir.path().join("kernel-venv");
+    let no_uv = dir.path().join("no-uv");
+    std::fs::create_dir_all(&no_uv).unwrap();
+
+    let previous_home = std::env::var("HOME").ok();
+    let previous_package = std::env::var("PI_PACKAGE_DIR").ok();
+    let previous_venv = std::env::var("PRIME_AGENT_KERNEL_VENV").ok();
+    let previous_path = std::env::var("PATH").ok();
+    let previous_override = std::env::var("PRIME_AGENT_KERNEL_PYTHON").ok();
+    std::env::set_var("HOME", &home);
+    std::env::set_var("PI_PACKAGE_DIR", &package);
+    std::env::set_var("PRIME_AGENT_KERNEL_VENV", &venv);
+    std::env::set_var("PATH", &no_uv);
+    std::env::remove_var("PRIME_AGENT_KERNEL_PYTHON");
+    let progress = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let collected = std::sync::Arc::clone(&progress);
+    let resolved = block_on(super::super::ensure_kernel_python(
+        super::super::EnsureKernelPythonOptions {
+            python_skills: Vec::new(),
+            on_progress: Some(std::sync::Arc::new(move |message: &str| {
+                collected.lock().unwrap().push(message.to_string());
+            })),
+        },
+    ));
+    for (name, previous) in [
+        ("HOME", previous_home),
+        ("PI_PACKAGE_DIR", previous_package),
+        ("PRIME_AGENT_KERNEL_VENV", previous_venv),
+        ("PATH", previous_path),
+        ("PRIME_AGENT_KERNEL_PYTHON", previous_override),
+    ] {
+        match previous {
+            Some(value) => std::env::set_var(name, value),
+            None => std::env::remove_var(name),
+        }
+    }
+    assert!(resolved.is_err(), "no uv anywhere: {resolved:?}");
+    let reported: Vec<String> = progress.lock().unwrap().clone();
+    assert!(
+        reported
+            .iter()
+            .any(|message| message.contains("setting up python kernel")),
+        "the setup line must still print: {reported:?}"
+    );
+    assert!(
+        !reported.iter().any(|message| message.contains("ready")),
+        "a failed setup never reports ready: {reported:?}"
+    );
 }
 
 /// A caller-owned `PRIME_AGENT_KERNEL_PYTHON` override resolves through
