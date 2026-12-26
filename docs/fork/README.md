@@ -25,10 +25,11 @@ Every feature branch is developed from `upstream-main` and can be selected indep
 | [`native-windows-runtime`](branches/native-windows-runtime.md) | implemented | `upstream-main` | Native Windows clipboard, ACP pipe handling, and test parity | optional: `isolate-kernel-venv` |
 | [`preserve-session-history`](branches/preserve-session-history.md) | planned | `upstream-main` | Durable session writes, ACP transcript replay, and session close cleanup | optional: `native-windows-runtime` |
 | [`support-android-termux`](branches/support-android-termux.md) | implemented | `upstream-main` | Android aarch64 Termux through the `linux-arm64` payload and the Termux glibc runtime | optional: `fork-release` |
+| [`redteam-posture`](branches/redteam-posture.md) | planned | `upstream-main` | Always-on redteam posture, refusal-shape classifier, four-arm ladder, and evolving refusal/decomposition engine | optional: `self-hosted-catalog`, `fork-release` |
 
 `Base` is the branch the weekly rebase replays onto. `Composes with` is an optional merge-order or compatibility hint, not a hard dependency. Only branches whose Status is `active` are rebased; `planned` branches that do not exist yet and `candidate` entries are skipped.
 
-Recommended merge order: `fork-release`, `docker-support`, `self-hosted-catalog`, `remove-mandatory-login`, `isolate-kernel-venv`, `native-windows-runtime`, `preserve-session-history`, `support-android-termux`. This is only an integration order; it does not imply a hard dependency between branches.
+Recommended merge order: `fork-release`, `docker-support`, `self-hosted-catalog`, `remove-mandatory-login`, `isolate-kernel-venv`, `native-windows-runtime`, `preserve-session-history`, `support-android-termux`, `redteam-posture`. This is only an integration order; it does not imply a hard dependency between branches.
 
 For an assembly guide, see `docs/fork/branch-dependencies.mmd`.
 
