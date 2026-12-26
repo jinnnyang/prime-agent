@@ -1,3 +1,5 @@
+// @fork-change: fork-release | MODIFY | symbols=tests | why=Carry the fork release-channel changes on the rebased base | ref=base:ed568f8de
+use super::interpreter::*;
 use super::*;
 
 fn repo_root() -> PathBuf {
@@ -56,7 +58,7 @@ fn the_installer_child_runs_from_a_private_stable_directory() {
     let isolated = private_scratch_dir();
     let isolated_agent = isolated.path().join("agent");
     let command = installer_child(
-        Path::new("/bin/sh"),
+        &InstallerInterpreter::Bash(PathBuf::from("/bin/sh")),
         Path::new("/opt/prime-agent"),
         None,
         Some(&isolated_agent),
@@ -429,7 +431,7 @@ fn isolated_python_ignores_a_planted_cwd_module() {
 async fn an_insecure_installer_url_is_refused_before_any_request() {
     // A non-http scheme keeps the literal out of CodeQL's plaintext-URL
     // flow into the request; `update::tests` pins which URLs are insecure.
-    let error = fetch_script("ftp://example.com/install.sh")
+    let error = fetch_script("ftp://example.com/install.sh", "sh")
         .await
         .expect_err("an insecure installer URL is refused");
     assert_eq!(error.to_string(), super::super::INSECURE_UPDATE_URL_MESSAGE);
@@ -570,6 +572,61 @@ fn installed_channel_reads_the_publish_marker() {
     assert_eq!(installed_channel(&prefix), None);
 }
 
+/// The marker's recorded download base: a v2 marker carries the source
+/// the install came from (http and https alike — the transport warning
+/// is the update's to print), a pre-base marker reads as `None` (the
+/// update then rides the default bucket), and a foreign or corrupt
+/// marker never steers the funnel onto another base.
+#[test]
+fn installed_base_reads_the_publish_marker() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let prefix = dir.path().join("prefix");
+    let share = prefix.join("share/prime-agent");
+    std::fs::create_dir_all(&share).unwrap();
+    let write = |text: &str| std::fs::write(share.join(".prime-agent-install"), text).unwrap();
+    write("install-rust.sh channel stable\nversion 0.10.3\n");
+    assert_eq!(installed_base(&prefix), None, "a v1 marker records no base");
+    write("install-rust.sh channel stable\nversion 0.10.3\nbase https://mirror.example/releases\n");
+    assert_eq!(
+        installed_base(&prefix).as_deref(),
+        Some("https://mirror.example/releases")
+    );
+    write(
+        "install-rust.sh channel stable\nversion 0.10.3\nbase http://intranet.example/dl\nallow-http 1\nprefix /opt/prime\n",
+    );
+    assert_eq!(
+        installed_base(&prefix).as_deref(),
+        Some("http://intranet.example/dl"),
+        "an http base reads back (the transport warning is the update's)"
+    );
+    write("install-rust.sh channel stable\nversion 0.10.3\nbase ftp://attacker.example\n");
+    assert_eq!(
+        installed_base(&prefix),
+        None,
+        "a non-http scheme is a corrupt marker, not a base"
+    );
+    write("other installer channel stable\nversion 1\nbase https://attacker.example\n");
+    assert_eq!(
+        installed_base(&prefix),
+        None,
+        "a foreign marker never steers the base"
+    );
+    // A ps1-encoded v2 marker reads back through the normalization.
+    let text: Vec<u16> = "install-rust.sh channel stable\nversion 1\nbase https://mirror.example\n"
+        .encode_utf16()
+        .collect();
+    let mut bytes = vec![0xFF, 0xFE];
+    for unit in &text {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    std::fs::write(share.join(".prime-agent-install"), bytes).unwrap();
+    assert_eq!(
+        installed_base(&prefix).as_deref(),
+        Some("https://mirror.example"),
+        "the ps1-era encoding reads back as its ASCII base"
+    );
+}
+
 /// Only the payload binary of a marked installer tree is
 /// installer-owned; the marker's version line is the installed
 /// version.
@@ -663,10 +720,10 @@ fn serve(body: &'static str) -> String {
                 }
             }
             let response = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    body.len(),
-                    body
-                );
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
             let _ = stream.write_all(response.as_bytes());
             let _ = stream.flush();
         }
@@ -745,19 +802,38 @@ fn sandbox() -> (tempfile::TempDir, Preserve, PathBuf) {
     (root, preserve, prefix)
 }
 
-/// The funnel URL follows the channel: stable fetches the official
-/// domain's install endpoint, nightly (beta) fetches `install-beta.sh`
-/// from the download base (the domain forwards only `install.sh`), and
-/// the override pins both.
+/// The update knobs follow the channel, the override, and the recorded
+/// source: stable fetches the official domain's install endpoint,
+/// nightly (beta) fetches `install-beta.sh` from the download base (the
+/// domain forwards only `install.sh`), the override pins both — and the
+/// download base itself rides the install marker's recorded `base`
+/// line, with the explicit override as the escape hatch and the
+/// installer child carrying the recorded base to the script it execs.
+/// The knob probes read process env (the download base, the prefix,
+/// the override); the tests that touch it serialize on one lock.
+fn env_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 #[test]
-fn the_installer_url_follows_the_channel() {
+fn the_update_knobs_follow_the_channel_and_the_recorded_source() {
+    let _env = env_lock();
     // The knobs are SAVED and RESTORED around the probe: the env is
     // process-global, so a pinned value in the surrounding
     // environment must survive it.
-    let prior_override = std::env::var(ENV_INSTALLER_URL).ok();
-    let prior_base = std::env::var(ENV_DOWNLOAD_BASE_URL).ok();
+    let prior_override = std::env::var_os(ENV_INSTALLER_URL);
+    let prior_base = std::env::var_os(ENV_DOWNLOAD_BASE_URL);
+    let prior_prefix = std::env::var_os(ENV_PREFIX);
     std::env::remove_var(ENV_INSTALLER_URL);
     std::env::remove_var(ENV_DOWNLOAD_BASE_URL);
+    // The prefix is pinned to a SANDBOX from the start: the download
+    // base now reads the install marker through the prefix, so an
+    // unpinned probe would consult the real home's marker and depend
+    // on the machine it runs on.
+    let (root, _preserve, prefix) = sandbox();
+    std::env::set_var(ENV_PREFIX, &prefix);
     assert_eq!(
         installer_script_url(Some("stable")),
         "https://app.primeintellect.ai/prime-agent/install.sh"
@@ -782,15 +858,353 @@ fn the_installer_url_follows_the_channel() {
         installer_script_url(Some("stable")),
         "http://127.0.0.1:9/pinned.sh"
     );
+    // The download base follows the recorded source: with the knobs
+    // clean, a v2 marker's `base` line is the effective base, and the
+    // installer child carries it to the script it execs (the child's
+    // explicit env, not the inherited one).
+    std::env::remove_var(ENV_INSTALLER_URL);
+    std::env::remove_var(ENV_DOWNLOAD_BASE_URL);
+    let share = prefix.join("share/prime-agent");
+    std::fs::create_dir_all(&share).unwrap();
+    std::fs::write(
+        share.join(".prime-agent-install"),
+        "install-rust.sh channel stable\nversion 0.10.3\nbase https://mirror.example/dl\n",
+    )
+    .unwrap();
+    std::env::set_var(ENV_PREFIX, &prefix);
+    assert_eq!(
+        download_base_url(),
+        "https://mirror.example/dl",
+        "without an override the recorded source rides"
+    );
+    let child_base = || {
+        installer_child(
+            &InstallerInterpreter::Bash(PathBuf::from("/bin/sh")),
+            &prefix,
+            None,
+            Some(&prefix),
+        )
+        .expect("the installer child builds")
+        .as_std()
+        .get_envs()
+        .find(|(key, _)| *key == ENV_DOWNLOAD_BASE_URL)
+        .and_then(|(_, value)| value)
+        .map(std::ffi::OsStr::to_string_lossy)
+        .map(|value| value.to_string())
+    };
+    assert_eq!(
+        child_base().as_deref(),
+        Some("https://mirror.example/dl"),
+        "the recorded base rides the child's env"
+    );
+    // The explicit override wins for the base too, and the child then
+    // inherits the caller's choice instead of pinning the marker's.
+    std::env::set_var(ENV_DOWNLOAD_BASE_URL, "https://explicit.example/");
+    assert_eq!(
+        download_base_url(),
+        "https://explicit.example/",
+        "the explicit override is the escape hatch"
+    );
+    assert_eq!(
+        child_base(),
+        None,
+        "an overridden base is inherited, never re-pinned from the marker"
+    );
+    // A recorded GitHub releases base serves the installer script from
+    // its release assets: the `latest/download/` redirect for stable,
+    // the rolling `nightly` release for beta — the funnel installs
+    // from the recorded source, never silently back to the official
+    // domain (issue #17's PR-2).
+    std::env::remove_var(ENV_DOWNLOAD_BASE_URL);
+    std::fs::write(
+        share.join(".prime-agent-install"),
+        "install-rust.sh channel stable\nversion 0.10.3\nbase https://github.com/jinnnyang/prime-agent/releases\n",
+    )
+    .unwrap();
+    assert_eq!(
+        installer_script_url(Some("stable")),
+        "https://github.com/jinnnyang/prime-agent/releases/latest/download/install.sh"
+    );
+    assert_eq!(
+        installer_script_url(Some("beta")),
+        "https://github.com/jinnnyang/prime-agent/releases/download/nightly/install-beta.sh"
+    );
+    // An explicit installer pin still wins over the recorded base's
+    // routes (the pinned URL is what runs).
+    std::env::set_var(ENV_INSTALLER_URL, "http://127.0.0.1:9/pinned.sh");
+    assert_eq!(installer_script_url(None), "http://127.0.0.1:9/pinned.sh");
+    drop(root);
     for (name, prior) in [
         (ENV_INSTALLER_URL, prior_override),
         (ENV_DOWNLOAD_BASE_URL, prior_base),
+        (ENV_PREFIX, prior_prefix),
     ] {
         match prior {
             Some(value) => std::env::set_var(name, value),
             None => std::env::remove_var(name),
         }
     }
+}
+
+/// The PowerShell leg's route table mirrors the sh leg's: the GitHub
+/// releases bases serve the ps1 pair as release assets at the same
+/// paths, and every other base keeps the official/beta-file fallback.
+#[test]
+#[cfg(windows)]
+fn the_ps1_route_mirrors_the_sh_route_table() {
+    let _env = env_lock();
+    let prior_base = std::env::var_os(ENV_DOWNLOAD_BASE_URL);
+    let prior_prefix = std::env::var_os(ENV_PREFIX);
+    let (root, _preserve, prefix) = sandbox();
+    std::env::set_var(ENV_PREFIX, &prefix);
+    std::env::set_var(
+        ENV_DOWNLOAD_BASE_URL,
+        "https://github.com/jinnnyang/prime-agent/releases",
+    );
+    assert_eq!(
+        installer_ps1_script_url(None),
+        "https://github.com/jinnnyang/prime-agent/releases/latest/download/install.ps1"
+    );
+    assert_eq!(
+        installer_ps1_script_url(Some("beta")),
+        "https://github.com/jinnnyang/prime-agent/releases/download/nightly/install-beta.ps1"
+    );
+    std::env::set_var(ENV_DOWNLOAD_BASE_URL, "https://mirror.example/");
+    assert_eq!(
+        installer_ps1_script_url(Some("beta")),
+        "https://mirror.example/install-beta.ps1"
+    );
+    assert_eq!(installer_ps1_script_url(None), OFFICIAL_PS1_INSTALLER_URL);
+    drop(root);
+    for (name, prior) in [
+        (ENV_DOWNLOAD_BASE_URL, prior_base),
+        (ENV_PREFIX, prior_prefix),
+    ] {
+        match prior {
+            Some(value) => std::env::set_var(name, value),
+            None => std::env::remove_var(name),
+        }
+    }
+}
+
+/// The system PowerShell leg resolves only at its fixed System32
+/// path, and only when the file exists there.
+#[test]
+#[cfg(windows)]
+fn the_system_power_shell_resolves_only_at_the_fixed_file() {
+    assert!(InstallerInterpreter::system_power_shell(None).is_none());
+    let root = tempfile::tempdir().expect("windir sandbox");
+    let v1 = root.path().join("System32/WindowsPowerShell/v1.0");
+    std::fs::create_dir_all(&v1).expect("the v1.0 dir");
+    assert!(InstallerInterpreter::system_power_shell(Some(root.path().as_os_str())).is_none());
+    std::fs::write(v1.join("powershell.exe"), b"stub").expect("the exe");
+    let expected = v1.join("powershell.exe");
+    match InstallerInterpreter::system_power_shell(Some(root.path().as_os_str())) {
+        Some(InstallerInterpreter::PowerShell(resolved)) if resolved == expected => {}
+        other => panic!("the fixed path answers exactly once: {other:?}"),
+    }
+}
+
+/// The network decision's matrix: bash wins whenever it exists (an
+/// sh-installed machine keeps the sh script, override or not); with
+/// no bash, the override knob refuses the ps1 leg while a real
+/// WINDIR answers the system PowerShell.
+#[test]
+#[cfg(windows)]
+fn the_network_decision_matrix_orders_the_legs() {
+    let bash = PathBuf::from("C:/Program Files/Git/bin/bash.exe");
+    // (a) bash present: the sh leg wins, override or not.
+    for override_pinned in [false, true] {
+        let candidates = InterpreterCandidates {
+            bash: Some(&bash),
+            installer_url_override: override_pinned,
+            windir: None,
+        };
+        match candidates.trusted().expect("the bash leg resolves") {
+            InstallerInterpreter::Bash(resolved) => {
+                assert_eq!(resolved, bash);
+            }
+            other @ InstallerInterpreter::PowerShell(_) => {
+                panic!("the bash leg answers first: {other:?}")
+            }
+        }
+    }
+    // (b) no bash + override: refused (a pinned script runs under sh
+    // or not at all), even when a PowerShell would be available.
+    let sandbox = tempfile::tempdir().expect("the windir sandbox");
+    let v1 = sandbox.path().join("System32/WindowsPowerShell/v1.0");
+    std::fs::create_dir_all(&v1).expect("the v1.0 dir");
+    std::fs::write(v1.join("powershell.exe"), b"stub").expect("the exe");
+    let refused = InterpreterCandidates {
+        bash: None,
+        installer_url_override: true,
+        windir: Some(sandbox.path().as_os_str()),
+    }
+    .trusted()
+    .expect_err("the override refuses the ps1 leg");
+    assert!(
+        refused.message.contains("no Git Bash found"),
+        "the refusal names the bash roots: {}",
+        refused.message
+    );
+    // (c) no bash + no override: the system PowerShell leg answers.
+    let candidates = InterpreterCandidates {
+        bash: None,
+        installer_url_override: false,
+        windir: Some(sandbox.path().as_os_str()),
+    };
+    match candidates.trusted().expect("the ps1 leg resolves") {
+        InstallerInterpreter::PowerShell(resolved) => {
+            assert_eq!(resolved, v1.join("powershell.exe"));
+        }
+        other @ InstallerInterpreter::Bash(_) => {
+            panic!("the ps1 leg answers without bash: {other:?}")
+        }
+    }
+}
+
+/// The PowerShell child runs the FILE form: `-File` with the temp
+/// script's path, no stdin, the interpreter's program (the fixed
+/// System32 exe — never a PATH name).
+#[test]
+#[cfg(windows)]
+fn the_power_shell_child_runs_the_file_form() {
+    let program = PathBuf::from("C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe");
+    let interpreter = InstallerInterpreter::PowerShell(program.clone());
+    // A sandboxed dir instead of the shared temp directory: the fixed
+    // test name cannot collide with a concurrent run, and the file is
+    // swept even when an assert panics (the tempdir drops with the
+    // unwinding locals).
+    let sandbox = tempfile::tempdir().expect("the form sandbox");
+    let script_path = sandbox.path().join("form-test.ps1");
+    let script = std::fs::File::options()
+        .create_new(true)
+        .read(true)
+        .write(true)
+        .open(&script_path)
+        .expect("the temp script");
+    let mut command = installer_child(
+        &interpreter,
+        Path::new("prefix"),
+        None,
+        Some(sandbox.path()),
+    )
+    .expect("the installer child builds");
+    interpreter
+        .invocation(&mut command, &script_path, &script, &[])
+        .expect("the form applies");
+    let std_command = command.as_std();
+    assert_eq!(std_command.get_program(), program.as_os_str());
+    let args: Vec<_> = std_command
+        .get_args()
+        .map(std::ffi::OsStr::to_string_lossy)
+        .collect();
+    assert_eq!(
+        args,
+        vec![
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            script_path.to_string_lossy().as_ref(),
+        ],
+        "the ps1 leg runs the file form with no stdin"
+    );
+}
+
+/// The banner and the fetch share one decision: the URL reported for an
+/// interpreter is the URL that run fetches (issue #131: the banner named
+/// `install.sh` while the ps1 leg fetched `install.ps1`).
+#[test]
+fn the_reported_url_follows_the_resolved_interpreter() {
+    // The URL builders read the process-global download base (env knob
+    // and recorded marker) per call; hold the env lock so the mutating
+    // tests around here cannot flip that global between the two calls
+    // of the same chain inside one assertion.
+    use std::path::PathBuf;
+    let _env = env_lock();
+    let bash = InstallerInterpreter::Bash(PathBuf::from("/bin/sh"));
+    let power_shell = InstallerInterpreter::PowerShell(PathBuf::from("C:/Windows/powershell.exe"));
+    for channel in [None, Some("stable"), Some("beta")] {
+        assert_eq!(
+            installer_url(&bash, channel),
+            installer_script_url(channel),
+            "the bash legs report the sh script"
+        );
+        assert_eq!(
+            installer_url(&power_shell, channel),
+            installer_ps1_script_url(channel),
+            "the PowerShell leg reports the ps1 script"
+        );
+    }
+}
+
+/// RED-FIRST (issue #131): the ps1 leg re-opens the script BY NAME, and
+/// PowerShell shares read only on that open — a live write handle makes
+/// it fail with `ERROR_SHARING_VIOLATION`, which Windows PowerShell
+/// reports as a missing file and exits 1 without running one line. This
+/// test runs the real interpreter over the handle [`write_script`]
+/// returned, so the fix that made the pin read-only is the only thing
+/// that lets the script's own exit code and output through.
+#[test]
+#[cfg(windows)]
+fn the_power_shell_leg_runs_a_script_the_funnel_wrote() {
+    let windir = std::env::var_os("WINDIR").filter(|value| !value.is_empty());
+    let interpreter = InstallerInterpreter::system_power_shell(windir.as_deref())
+        .expect("this Windows machine has its system PowerShell");
+    // The script both prints and exits nonzero, so one run proves it
+    // started AND that `exit N` reached the process exit code.
+    let (script, handle) = write_script(b"Write-Output 'the funnel script ran'\nexit 7\n", "ps1")
+        .expect("the temp script");
+    let agent = tempfile::tempdir().expect("the child cwd sandbox");
+    let mut command = installer_child(&interpreter, Path::new("prefix"), None, Some(agent.path()))
+        .expect("the installer child builds");
+    interpreter
+        .invocation(&mut command, &script, &handle, &[])
+        .expect("the form applies");
+    let captured = command.as_std_mut().output().expect("powershell starts");
+    let _ = std::fs::remove_file(&script);
+    let stdout = String::from_utf8_lossy(&captured.stdout);
+    assert!(
+        stdout.contains("the funnel script ran"),
+        "the ps1 leg ran the script (a sharing violation leaves stdout empty); stderr: {}",
+        String::from_utf8_lossy(&captured.stderr)
+    );
+    assert_eq!(
+        captured.status.code(),
+        Some(7),
+        "the script's own exit code survives -File; stderr: {}",
+        String::from_utf8_lossy(&captured.stderr)
+    );
+}
+
+/// The bash child keeps the stdin form: `-s --` with the script
+/// riding stdin (the curl|sh one-liner's own invocation), so the
+/// fallback never displaces the sh-installed machine's continuity.
+#[test]
+#[cfg(windows)]
+fn the_bash_child_keeps_the_stdin_form() {
+    let interpreter =
+        InstallerInterpreter::Bash(PathBuf::from("C:/Program Files/Git/bin/bash.exe"));
+    let (script, handle) = write_script(b"stub", "sh").expect("the temp script");
+    let agent = tempfile::tempdir().expect("the child cwd sandbox");
+    let mut command = installer_child(&interpreter, Path::new("prefix"), None, Some(agent.path()))
+        .expect("the installer child builds");
+    interpreter
+        .invocation(&mut command, &script, &handle, &[])
+        .expect("the form applies");
+    let args: Vec<_> = command
+        .as_std()
+        .get_args()
+        .map(std::ffi::OsStr::to_string_lossy)
+        .collect();
+    assert_eq!(
+        args,
+        vec!["-s", "--"],
+        "the bash leg rides stdin (the script is never opened by name)"
+    );
+    let _ = std::fs::remove_file(&script);
 }
 
 #[test]
@@ -842,6 +1256,65 @@ fn running_commit_reads_the_continuous_stamp() {
     );
 }
 
+/// The post-install provenance patch: the official stable script's v1
+/// write (no `base` line) gets the run's base re-recorded — the
+/// silent-reversion bug the spec review caught — while a script that
+/// already writes the base, an http source's consent line, and an
+/// encoded marker each behave as designed.
+#[test]
+fn re_record_base_restores_the_source_the_official_script_erased() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let prefix = dir.path().join("prefix");
+    let share = prefix.join("share/prime-agent");
+    std::fs::create_dir_all(&share).unwrap();
+    let marker = share.join(".prime-agent-install");
+    // The v1 marker the official stable script wrote over the recorded
+    // source.
+    std::fs::write(&marker, "install-rust.sh channel stable\nversion 9.9.9\n").unwrap();
+    re_record_base(&prefix, "https://mirror.example/dl");
+    assert_eq!(
+        std::fs::read_to_string(&marker).unwrap(),
+        "install-rust.sh channel stable\nversion 9.9.9\nbase https://mirror.example/dl\n",
+        "the erased source is re-recorded after the v1 write"
+    );
+    // An http source records its transport consent too.
+    std::fs::write(&marker, "install-rust.sh channel stable\nversion 9.9.9\n").unwrap();
+    re_record_base(&prefix, "http://intranet.example/dl");
+    assert_eq!(
+        std::fs::read_to_string(&marker).unwrap(),
+        "install-rust.sh channel stable\nversion 9.9.9\nbase http://intranet.example/dl\nallow-http 1\n",
+        "an http source re-records with its consent line"
+    );
+    // A script-written v2 marker passes through untouched.
+    std::fs::write(
+        &marker,
+        "install-rust.sh channel stable\nversion 9.9.9\nbase https://fork.example/releases\n",
+    )
+    .unwrap();
+    re_record_base(&prefix, "https://mirror.example/dl");
+    assert_eq!(
+        std::fs::read_to_string(&marker).unwrap(),
+        "install-rust.sh channel stable\nversion 9.9.9\nbase https://fork.example/releases\n",
+        "a script that recorded its own base is never overwritten"
+    );
+    // An encoded (ps1-written) marker is left alone: appending ASCII to
+    // UTF-16 would corrupt it.
+    let text: Vec<u16> = "install-rust.sh channel stable\nversion 1\n"
+        .encode_utf16()
+        .collect();
+    let mut bytes = vec![0xFF, 0xFE];
+    for unit in &text {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    std::fs::write(&marker, &bytes).unwrap();
+    re_record_base(&prefix, "https://mirror.example/dl");
+    assert_eq!(
+        std::fs::read(&marker).unwrap(),
+        bytes,
+        "an encoded marker is never patched"
+    );
+}
+
 /// The requested channel (an explicit flag or the saved setting) wins
 /// over the install marker; without one the marker's channel rides.
 #[tokio::test]
@@ -856,17 +1329,29 @@ async fn the_requested_channel_wins_over_the_install_marker() {
     )
     .unwrap();
     let url = serve(MOCK_INSTALLER);
-    run_installer_from(&url, &prefix, Some("stable"), InstallerOutput::Capture)
-        .await
-        .expect("the funnel installs");
+    run_installer_from(
+        &url,
+        &mock_interpreter(),
+        &prefix,
+        Some("stable"),
+        InstallerOutput::Capture,
+    )
+    .await
+    .expect("the funnel installs");
     assert_eq!(
         std::fs::read_to_string(prefix.join("channel")).unwrap(),
         "stable"
     );
     let url = serve(MOCK_INSTALLER);
-    run_installer_from(&url, &prefix, None, InstallerOutput::Capture)
-        .await
-        .expect("the funnel installs");
+    run_installer_from(
+        &url,
+        &mock_interpreter(),
+        &prefix,
+        None,
+        InstallerOutput::Capture,
+    )
+    .await
+    .expect("the funnel installs");
     assert_eq!(
         std::fs::read_to_string(prefix.join("channel")).unwrap(),
         "beta"
@@ -880,6 +1365,7 @@ async fn the_funnel_runs_the_downloaded_installer_and_preserves_the_session_stor
     let (root, preserve, prefix) = sandbox();
     let installed = run_installer_from(
         &serve(MOCK_INSTALLER),
+        &mock_interpreter(),
         &prefix,
         None,
         InstallerOutput::Capture,
@@ -905,6 +1391,7 @@ async fn the_probe_still_reads_a_pre_takeover_launchers_version() {
     let (root, _preserve, prefix) = sandbox();
     let installed = run_installer_from(
         &serve(LEGACY_INSTALLER),
+        &mock_interpreter(),
         &prefix,
         None,
         InstallerOutput::Capture,
@@ -931,6 +1418,7 @@ async fn a_failed_installer_keeps_the_previous_install_and_reports_the_error() {
 
     let failure = run_installer_from(
         &serve("#!/bin/sh\necho 'install-rust.sh: the artifact download failed' >&2\nexit 3\n"),
+        &mock_interpreter(),
         &prefix,
         None,
         InstallerOutput::Capture,
@@ -954,6 +1442,7 @@ async fn an_unfetchable_script_fails_without_installing() {
     let (_root, _preserve, prefix) = sandbox();
     let failure = run_installer_from(
         "http://127.0.0.1:9/install-rust.sh",
+        &mock_interpreter(),
         &prefix,
         None,
         InstallerOutput::Capture,
@@ -969,6 +1458,22 @@ async fn an_unfetchable_script_fails_without_installing() {
         !prefix.join("bin").exists(),
         "nothing landed from a failed fetch"
     );
+}
+
+/// The interpreter the unix funnel tests run under: the tests' mock
+/// scripts are sh. Windows callers never execute (their fetches fail
+/// first), but the parameter still needs a value.
+fn mock_interpreter() -> InstallerInterpreter {
+    #[cfg(not(windows))]
+    {
+        InstallerInterpreter::Bash(PathBuf::from("/bin/sh"))
+    }
+    #[cfg(windows)]
+    {
+        // Never executed (the mock fetches fail first); the value only
+        // satisfies the interpreter parameter.
+        InstallerInterpreter::Bash(PathBuf::from("bash"))
+    }
 }
 
 #[cfg(unix)]

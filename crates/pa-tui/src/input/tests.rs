@@ -1,3 +1,4 @@
+// @fork-change: fork-release | MODIFY | symbols=input::tests | why=Carry the fork release-channel changes on the rebased base | ref=base:ed568f8de
 use super::*;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
@@ -489,7 +490,7 @@ fn drive(window: Duration, rounds: Vec<(u64, Vec<GuardOutput>)>) -> Vec<ReaderIn
         let ready = coalescer.push_round(round, start + Duration::from_millis(offset));
         assert!(forward_rounds(ready, false, &mut sink));
     }
-    let idle = start + Duration::from_secs(60);
+    let idle = start + Duration::from_mins(1);
     assert!(forward_rounds(
         coalescer.flush_expired(idle),
         false,

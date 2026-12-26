@@ -1,3 +1,4 @@
+// @fork-change: fork-release | MODIFY | symbols=lib | why=Carry the fork release-channel changes on the rebased base | ref=base:ed568f8de
 //! # pa-telemetry
 //!
 //! Modular telemetry over a primitive-only property schema: non-blocking
@@ -60,7 +61,7 @@ pub use env::parse_bool_override;
 pub use event::TelemetryEvent;
 pub use events::{
     AgentInstallationStage, AgentStartupStage, OnboardingStage, RunTrigger, ToolCategory,
-    UpdateHomebrewRefusal,
+    UpdateHomebrewRefusal, UpdateSourceResolved,
 };
 pub use install_id::{existing_install_id, install_id};
 pub use platform::{base_properties, SCHEMA_VERSION};

@@ -1,3 +1,4 @@
+// @fork-change: fork-release | MODIFY | symbols=catalog | why=Carry the fork release-channel changes on the rebased base | ref=base:ed568f8de
 //! The versioned event catalog: every product event's name and typed property
 //! rules, the successor of the deleted `docs/telemetry-events.md`.
 //!
@@ -1132,6 +1133,20 @@ const UPDATE_EVENTS: &[EventRule] = &[
             ("sessions_total", required(count())),
             ("sessions_restored", required(count())),
             ("sessions_failed", required(count())),
+        ],
+    },
+    EventRule {
+        name: "update_source_resolved",
+        since: 2,
+        properties: &[
+            (
+                "source",
+                required(enum_rule(&["env", "marker", "default"], "default")),
+            ),
+            (
+                "base_kind",
+                required(enum_rule(&["github-releases", "http", "https"], "https")),
+            ),
         ],
     },
     EventRule {

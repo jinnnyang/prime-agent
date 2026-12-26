@@ -1,3 +1,4 @@
+// @fork-change: fork-release | MODIFY | symbols=file | why=Carry the fork release-channel changes on the rebased base | ref=base:ed568f8de
 //! Local JSONL mirror sink: everything emitted, written where the user can
 //! read it. One JSON object per line at `<agentDir>/telemetry.jsonl`, rotated
 //! to `.1` at the size cap.
@@ -98,6 +99,14 @@ impl FileSink {
     /// 0600 on unix; on other platforms the agent dir ACLs apply. The
     /// signature stays async for the shared call site; the non-unix arm
     /// is legitimately await-free (the ACLs carry the restriction).
+    ///
+    /// Both lint names are allowed because `unused_async_trait_impl` is
+    /// version-dependent: it exists as its own lint on the pinned 1.98.1
+    /// and was merged into `unused_async` by 1.96. The toolchain is pinned
+    /// by `rust-toolchain.toml`, so this file sees one clippy — the second
+    /// name is here for the older toolchains a contributor may still have
+    /// on PATH, and `rust-toolchain.toml` makes `cargo` pick the pinned one
+    /// regardless. See issue #4 for the history.
     #[cfg_attr(
         not(unix),
         allow(clippy::unused_async, clippy::unused_async_trait_impl)
