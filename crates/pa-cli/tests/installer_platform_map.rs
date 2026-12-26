@@ -39,10 +39,16 @@ fn platform_block(script: &str) -> String {
     text[start..fi_at + "\nfi".len()].to_string()
 }
 
+// @fork-change: support-android-termux | MODIFY | symbols=detect,the_uname_map_resolves_the_published_platforms | why=Carry the ANDROID detection result through the installer platform map tests | ref=issue#130
 /// Drive the extracted block under `sh` with one fake uname pair; the
 /// harness stubs `die` (the full script's function) and prints the
 /// resolved map row.
 fn detect(os: &str, arch: &str) -> Output {
+    detect_with(os, arch, "stub", "")
+}
+
+// @fork-change: support-android-termux | ADD | symbols=detect_with | why=Provide fake uname -o and TERMUX_VERSION inputs for Android detection cases | ref=issue#130
+fn detect_with(os: &str, arch: &str, uname_o: &str, termux_version: &str) -> Output {
     let block = platform_block("install-rust.sh");
     let harness = format!(
         "#!/bin/sh\n\
@@ -51,11 +57,12 @@ fn detect(os: &str, arch: &str) -> Output {
          \x20 case \"$1\" in\n\
          \x20   -s) printf '%s\\n' \"$FAKE_OS\" ;;\n\
          \x20   -m) printf '%s\\n' \"$FAKE_ARCH\" ;;\n\
+         \x20   -o) printf '%s\\n' \"$FAKE_UNAME_O\" ;;\n\
          \x20   *) printf 'stub\\n' ;;\n\
          \x20 esac\n\
          }}\n\
          {block}\n\
-         printf '%s|%s|%s\\n' \"$CHANNEL_PLATFORM\" \"$WINDOWS\" \"$BINARY_NAME\"\n"
+         printf '%s|%s|%s|%s\\n' \"$CHANNEL_PLATFORM\" \"$WINDOWS\" \"$BINARY_NAME\" \"$ANDROID\"\n"
     );
     let dir = tempfile::tempdir().expect("scratch dir");
     let path = dir.path().join("harness.sh");
@@ -64,6 +71,8 @@ fn detect(os: &str, arch: &str) -> Output {
         .arg(&path)
         .env("FAKE_OS", os)
         .env("FAKE_ARCH", arch)
+        .env("FAKE_UNAME_O", uname_o)
+        .env("TERMUX_VERSION", termux_version)
         .output()
         .expect("run the detection harness")
 }
@@ -72,30 +81,31 @@ fn map_row(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
 
+// @fork-change: support-android-termux | MODIFY | symbols=the_uname_map_resolves_the_published_platforms | why=Assert the ANDROID flag stays no for the existing supported platforms | ref=issue#130
 /// The five published platforms resolve to their channel rows; the Windows
 /// uname family (Git Bash, MSYS2, Cygwin) lands on the MSVC build with the
 /// `.exe` binary name.
 #[test]
 fn the_uname_map_resolves_the_published_platforms() {
     let cases = [
-        ("Darwin", "arm64", "darwin-arm64|no|prime-agent"),
-        ("Darwin", "x86_64", "darwin-x64|no|prime-agent"),
-        ("Linux", "x86_64", "linux-x64|no|prime-agent"),
-        ("Linux", "aarch64", "linux-arm64|no|prime-agent"),
+        ("Darwin", "arm64", "darwin-arm64|no|prime-agent|no"),
+        ("Darwin", "x86_64", "darwin-x64|no|prime-agent|no"),
+        ("Linux", "x86_64", "linux-x64|no|prime-agent|no"),
+        ("Linux", "aarch64", "linux-arm64|no|prime-agent|no"),
         (
             "MINGW64_NT-10.0-19045",
             "x86_64",
-            "win32-x64|yes|prime-agent.exe",
+            "win32-x64|yes|prime-agent.exe|no",
         ),
         (
             "MSYS_NT-10.0-19045",
             "x86_64",
-            "win32-x64|yes|prime-agent.exe",
+            "win32-x64|yes|prime-agent.exe|no",
         ),
         (
             "CYGWIN_NT-10.0-19045",
             "x86_64",
-            "win32-x64|yes|prime-agent.exe",
+            "win32-x64|yes|prime-agent.exe|no",
         ),
     ];
     for (os, arch, expected) in cases {
@@ -135,6 +145,201 @@ fn the_uname_map_refuses_unsupported_machines_with_the_matrix() {
             "the refusal names the Windows-native installer: {stderr}"
         );
     }
+}
+
+// @fork-change: support-android-termux | ADD | symbols=the_uname_map_routes_android_termux_to_linux_arm64 | why=Pin Android Termux detection to the linux-arm64 payload and refuse non-aarch64 Android | ref=issue#130
+#[test]
+fn the_uname_map_routes_android_termux_to_linux_arm64() {
+    let output = detect_with("Linux", "aarch64", "Android", "");
+    assert!(
+        output.status.success(),
+        "Android Termux must resolve: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(map_row(&output), "linux-arm64|no|prime-agent|yes");
+
+    let output = detect_with("Linux", "aarch64", "GNU/Linux", "0.118.3");
+    assert!(
+        output.status.success(),
+        "TERMUX_VERSION must resolve as Android: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(map_row(&output), "linux-arm64|no|prime-agent|yes");
+
+    let output = detect_with("Linux", "x86_64", "Android", "");
+    assert!(!output.status.success(), "non-aarch64 Android must refuse");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Android/Termux is supported only on aarch64"),
+        "the refusal names the Android architecture limit: {stderr}"
+    );
+    assert!(
+        stderr.contains("linux-arm64 payload"),
+        "the refusal names the supported route: {stderr}"
+    );
+}
+
+// @fork-change: support-android-termux | ADD | symbols=the_android_gate_requires_termux_glibc_before_the_glibc_floor | why=Prove the Android route reports missing Termux glibc before calling ldd | ref=issue#130
+#[test]
+fn the_android_gate_requires_termux_glibc_before_the_glibc_floor() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let text = std::fs::read_to_string(repo_root().join("install-rust.sh"))
+        .expect("read the installer script");
+    let start = text.find("OS=\"$(uname -s)\"").expect("the uname -s read");
+    let end_marker = "say \"platform: ${CHANNEL_PLATFORM}\"";
+    let end = start
+        + text[start..]
+            .find(end_marker)
+            .expect("the platform summary marker")
+        + end_marker.len();
+    let block = &text[start..end];
+    let harness = format!(
+        "#!/bin/sh\n\
+         die() {{ printf '%s\\n' \"$1\" >&2; exit 1; }}\n\
+         say() {{ printf 'say:%s\\n' \"$1\"; }}\n\
+         uname() {{\n\
+         \x20 case \"$1\" in\n\
+         \x20   -s) printf '%s\\n' \"$FAKE_OS\" ;;\n\
+         \x20   -m) printf '%s\\n' \"$FAKE_ARCH\" ;;\n\
+         \x20   -o) printf '%s\\n' \"$FAKE_UNAME_O\" ;;\n\
+         \x20   *) printf 'stub\\n' ;;\n\
+         \x20 esac\n\
+         }}\n\
+         ldd() {{ printf 'ldd-called\\n' >&2; exit 127; }}\n\
+         {block}\n"
+    );
+    let scratch = tempfile::tempdir().expect("scratch dir");
+    let harness_path = scratch.path().join("gate.sh");
+    std::fs::write(&harness_path, harness).expect("write the gate harness");
+    let run_gate = |glibc_dir: &Path| {
+        Command::new("sh")
+            .arg(&harness_path)
+            .env("FAKE_OS", "Linux")
+            .env("FAKE_ARCH", "aarch64")
+            .env("FAKE_UNAME_O", "Android")
+            .env("PRIME_AGENT_TERMUX_GLIBC_DIR", glibc_dir)
+            .output()
+            .expect("run the Android gate")
+    };
+
+    let glibc = scratch.path().join("termux-glibc");
+    for (relative, executable) in [
+        ("bin/patchelf", true),
+        ("lib/ld-linux-aarch64.so.1", false),
+        ("bin/python3.12", true),
+    ] {
+        let path = glibc.join(relative);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("create glibc dir");
+        std::fs::write(&path, b"").expect("write fake glibc file");
+        if executable {
+            let mut permissions = std::fs::metadata(&path).expect("metadata").permissions();
+            permissions.set_mode(0o755);
+            std::fs::set_permissions(&path, permissions).expect("make executable");
+        }
+    }
+    let output = run_gate(&glibc);
+    assert!(
+        output.status.success(),
+        "Android Termux must take the glibc route: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("say:platform: linux-arm64"),
+        "the Android route resolves linux-arm64: {stdout}"
+    );
+    assert!(
+        !String::from_utf8_lossy(&output.stderr).contains("ldd-called"),
+        "Android must not run the Linux glibc probe"
+    );
+
+    let missing = scratch.path().join("missing-glibc");
+    let output = run_gate(&missing);
+    assert!(!output.status.success(), "missing Termux glibc must refuse");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("pkg install glibc-repo"),
+        "the refusal gives the glibc-repo step: {stderr}"
+    );
+    assert!(
+        stderr.contains(
+            "pkg install glibc glibc-runner gcc-libs-glibc python-glibc python-pip-glibc"
+        ),
+        "the refusal gives the Termux glibc packages: {stderr}"
+    );
+    assert!(
+        !stderr.contains("ldd-called"),
+        "missing Termux glibc must be reported before ldd"
+    );
+}
+
+// @fork-change: support-android-termux | ADD | symbols=the_android_installer_wrapper_clears_ld_preload_before_glibc_python | why=Regression test for the Termux bionic LD_PRELOAD leaking into the installer glibc Python | ref=issue#130
+#[test]
+fn the_android_installer_wrapper_clears_ld_preload_before_glibc_python() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let text = std::fs::read_to_string(repo_root().join("install-rust.sh"))
+        .expect("read the installer script");
+    let start = text.find("UVPY=\"\"").expect("the UVPY assignment");
+    let end_marker = "\n# The interpreter gate rides the same Windows-local exemption";
+    let end = start
+        + text[start..]
+            .find(end_marker)
+            .expect("the interpreter gate marker");
+    let block = &text[start..end];
+    let scratch = tempfile::tempdir().expect("scratch dir");
+    let dl = scratch.path().join("dl");
+    std::fs::create_dir_all(&dl).expect("create dl dir");
+    let fake_python = scratch.path().join("python3.12");
+    std::fs::write(
+        &fake_python,
+        "#!/bin/sh\n\
+         if [ -n \"${LD_PRELOAD:-}\" ]; then\n\
+         \x20 printf 'LD_PRELOAD leaked\\n' >&2\n\
+         \x20 exit 42\n\
+         fi\n\
+         printf 'fake-python:%s\\n' \"$*\"\n",
+    )
+    .expect("write fake python");
+    let mut permissions = std::fs::metadata(&fake_python)
+        .expect("fake python metadata")
+        .permissions();
+    permissions.set_mode(0o755);
+    std::fs::set_permissions(&fake_python, permissions).expect("make fake python executable");
+    let harness = format!(
+        "#!/bin/sh\n\
+         set -eu\n\
+         say() {{ printf 'say:%s\\n' \"$1\"; }}\n\
+         ANDROID=yes\n\
+         dl=\"$FAKE_DL\"\n\
+         android_glibc_python=\"$FAKE_GLIBC_PYTHON\"\n\
+         {block}\n\
+         \"$UVPY\" -I -c 'print(1)'\n"
+    );
+    let harness_path = scratch.path().join("uvpy.sh");
+    std::fs::write(&harness_path, harness).expect("write wrapper harness");
+    let output = Command::new("sh")
+        .arg(&harness_path)
+        .env("FAKE_DL", &dl)
+        .env("FAKE_GLIBC_PYTHON", &fake_python)
+        .env("LD_PRELOAD", "/definitely/not/a/preload.so")
+        .output()
+        .expect("run the Android UVPY harness");
+    assert!(
+        output.status.success(),
+        "the Android installer wrapper must clear LD_PRELOAD before glibc Python: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("say:Android/Termux: using "),
+        "the Android branch announces its installer Python: {stdout}"
+    );
+    assert!(
+        stdout.contains("fake-python:-I -c print(1)"),
+        "the wrapper reaches the glibc Python: {stdout}"
+    );
 }
 
 /// install.ps1's Windows contract: the win32-x64 channel row (the TS
