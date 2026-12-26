@@ -29,7 +29,6 @@ Every feature branch is developed from `upstream-main` and can be selected indep
 
 Future candidates from open issues:
 
-- [`typed-memory-pages`](branches/typed-memory-pages.md) — #92, candidate, not in current history.
 - [`delegate-and-track-work`](branches/delegate-and-track-work.md) — #96 and #97, candidate, not in current history.
 - [`support-android-termux`](branches/support-android-termux.md) — #130, candidate, optional companion to release/update tooling.
 
