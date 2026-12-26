@@ -5,6 +5,15 @@ check:
 	cargo test --workspace
 	cargo build --release --workspace
 
+# Fork branch annotations: feature branches carry `// @fork-change:` markers;
+# the rebuilt main tree strips them before the normal gates (see
+# docs/fork/branch-change-annotations.md).
+branch-annotations:
+	python3 scripts/fork/check_branch_annotations.py
+
+strip-branch-annotations:
+	python3 scripts/fork/strip_branch_annotations.py
+
 
 # Supply-chain gates — local mirrors of the
 # ci.yml workflow jobs. They fail loudly when the tool is missing instead of
@@ -199,7 +208,7 @@ shard-gates:
 	python3 scripts/test_ci_test_shard.py
 	python3 scripts/test_ci_pr_crates.py
 
-.PHONY: check deny windows-cross actionlint glibc-gate release-dry-run continuous-dry-run audit-build package catalog-assets catalog-assets-fixture catalog-assets-gates fold-gates restamp-gates shard-gates perf
+.PHONY: check branch-annotations strip-branch-annotations deny windows-cross actionlint glibc-gate release-dry-run continuous-dry-run audit-build package catalog-assets catalog-assets-fixture catalog-assets-gates fold-gates restamp-gates shard-gates perf
 
 # Offline packaging contract tests for updaters shipped since Prime Agent 0.6.
 legacy-upgrade-gates:
