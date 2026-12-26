@@ -1,7 +1,10 @@
+// @fork-change: fork-release | MODIFY | symbols=mod | why=Carry the fork release-channel changes on the rebased base | ref=base:ed568f8de
 //! The installer-takeover update funnel: `prime-agent update` and the TUI's
 //! `/update` download the update channel's installer and run it — the
-//! official domain endpoint for stable, the download base's
-//! `install-beta.sh` for nightly; never a GitHub raw or workflow URL. The
+//! official domain endpoint or the download base's rendered installers,
+//! with a recorded GitHub releases base riding the release-asset routes
+//! (`latest/download/install.sh`, `download/nightly/install-beta.sh`);
+//! never a GitHub raw or workflow URL. The
 //! script is the single source of truth for the whole move — it resolves
 //! and downloads the latest build, uninstalls the TypeScript version,
 //! publishes the payload, and never touches `~/.prime/agent` (the sessions
@@ -39,15 +42,31 @@ pub const DEFAULT_DOWNLOAD_BASE_URL: &str = "https://pub-728493de92a943e2a9b2d17
 /// source; never a GitHub raw or workflow URL (the override env var stays
 /// for tests and pinned installs).
 pub const OFFICIAL_INSTALLER_URL: &str = "https://app.primeintellect.ai/prime-agent/install.sh";
+/// The stable installer's file under the download base (the R2 layout's
+/// served name; a GitHub releases base serves it at the `latest/download/`
+/// redirect).
+pub const STABLE_INSTALLER_FILE: &str = "install.sh";
 /// The nightly installer's file under the download base (the domain only
 /// forwards `install.sh`, so nightly updates fetch it from the base).
 pub const BETA_INSTALLER_FILE: &str = "install-beta.sh";
+
+/// The official domain's PowerShell install endpoint — the ps1 route's
+/// stable installer source, rendered to the same places the sh pair is
+/// (the release pipeline renders `install.ps1` and `install-beta.ps1`
+/// beside the sh pair). Windows only: the ps1 leg exists only there.
+pub(crate) const OFFICIAL_PS1_INSTALLER_URL: &str =
+    "https://app.primeintellect.ai/prime-agent/install.ps1";
+/// The stable installer's ps1 file under the download base (the same
+/// layout the sh pair rides).
+pub(crate) const STABLE_PS1_INSTALLER_FILE: &str = "install.ps1";
+/// The nightly installer's ps1 file under the download base.
+pub(crate) const BETA_PS1_INSTALLER_FILE: &str = "install-beta.ps1";
 
 /// `install-rust.sh` as this build shipped it. The local operations
 /// (`prime-agent update --rollback` and `--archive`) run this copy: they
 /// need no network, and the script matches the layout this build was
 /// installed with.
-const BUNDLED_INSTALLER: &str = include_str!("../../../../install-rust.sh");
+const BUNDLED_INSTALLER: &str = include_str!("../../../../../install-rust.sh");
 
 /// The payload binary's file name under `<prefix>/share/prime-agent`.
 const PAYLOAD_BINARY: &str = if cfg!(windows) {
@@ -75,23 +94,198 @@ pub fn installer_script_url(channel: Option<&str>) -> String {
             return url;
         }
     }
-    match channel {
-        Some("beta") => format!(
+    match installer_script_route(channel, STABLE_INSTALLER_FILE, BETA_INSTALLER_FILE) {
+        Some(url) => url,
+        None if channel == Some("beta") => format!(
             "{}/{BETA_INSTALLER_FILE}",
             download_base_url().trim_end_matches('/')
         ),
-        _ => OFFICIAL_INSTALLER_URL.to_string(),
+        None => OFFICIAL_INSTALLER_URL.to_string(),
+    }
+}
+
+/// The recorded download base's script route, when the base carries one:
+/// a GitHub releases base serves the installers as release assets (the
+/// `latest/download/` redirect for stable, the rolling `nightly` release
+/// for beta — the same file names the R2 layout publishes), so an update
+/// installs from its recorded source instead of silently switching back
+/// to the official domain. Every other base keeps the official logic: the
+/// official stable script (the base answers it through the child's env
+/// steer) and the nightly file under the base. `stable_file`/`beta_file`
+/// pick the pair the route spells: the sh pair for the bash legs, the ps1
+/// pair for the Windows PowerShell leg (the release pipeline renders both
+/// pairs to the same places).
+#[must_use]
+fn installer_script_route(
+    channel: Option<&str>,
+    stable_file: &str,
+    beta_file: &str,
+) -> Option<String> {
+    let base = download_base_url();
+    if !super::release::is_github_releases_base(&base) {
+        return None;
+    }
+    let base = base.trim_end_matches('/');
+    Some(match channel {
+        Some("beta") => format!("{base}/download/nightly/{beta_file}"),
+        _ => format!("{base}/latest/download/{stable_file}"),
+    })
+}
+
+/// The installer script URL `prime-agent update` will fetch on this
+/// machine: the trusted interpreter is resolved exactly as the run resolves
+/// it, so the banner names the URL that runs instead of the sh leg's
+/// (#131). `None` when no trusted interpreter exists — the run then
+/// reports its own refusal, which says far more than a URL would.
+#[must_use]
+pub fn update_installer_url(channel: Option<&str>) -> Option<String> {
+    InstallerInterpreter::trusted()
+        .ok()
+        .map(|interpreter| installer_url(&interpreter, channel))
+}
+
+/// The installer script URL the run under `interpreter` will actually fetch:
+/// the sh pair for the bash legs, the ps1 pair for the Windows PowerShell
+/// leg. The banner and the fetch share this decision, so the URL a user
+/// reads is the URL that runs (#131: the banner named `install.sh` while
+/// the ps1 leg fetched `install.ps1`).
+#[must_use]
+pub(crate) fn installer_url(interpreter: &InstallerInterpreter, channel: Option<&str>) -> String {
+    match interpreter {
+        InstallerInterpreter::PowerShell(_) => installer_ps1_script_url(channel),
+        InstallerInterpreter::Bash(_) => installer_script_url(channel),
+    }
+}
+
+/// The PowerShell leg's installer URL: the sh leg's route table spelled
+/// with the ps1 file names, the same fallback shape (the official domain's
+/// ps1 endpoint for stable, the nightly ps1 file under the base). The
+/// `PRIME_AGENT_RUST_INSTALLER_URL` override never reaches here: the
+/// interpreter decision refuses the ps1 leg while an override pins the
+/// script file (a pinned sh script under PowerShell would be misparsed,
+/// not refused). Ungated so the unix build's match arm stays complete —
+/// the arm is unreachable there (the interpreter decision never answers
+/// the PowerShell leg on unix), but it must compile.
+#[must_use]
+fn installer_ps1_script_url(channel: Option<&str>) -> String {
+    match installer_script_route(channel, STABLE_PS1_INSTALLER_FILE, BETA_PS1_INSTALLER_FILE) {
+        Some(url) => url,
+        None if channel == Some("beta") => format!(
+            "{}/{BETA_PS1_INSTALLER_FILE}",
+            download_base_url().trim_end_matches('/')
+        ),
+        None => OFFICIAL_PS1_INSTALLER_URL.to_string(),
     }
 }
 
 /// The download base `--check` reads the channel manifest from: the
-/// installer's own knob, else its default.
+/// installer's own knob, else the install marker's recorded `base` line
+/// (an update follows the source the install came from), else the default.
+/// An explicit env override always wins — the escape hatch when the
+/// recorded base is gone.
 #[must_use]
 pub fn download_base_url() -> String {
-    std::env::var(ENV_DOWNLOAD_BASE_URL)
+    if let Some(base) = std::env::var(ENV_DOWNLOAD_BASE_URL)
         .ok()
         .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| DEFAULT_DOWNLOAD_BASE_URL.to_string())
+    {
+        return base;
+    }
+    installed_base(&install_prefix()).unwrap_or_else(|| DEFAULT_DOWNLOAD_BASE_URL.to_string())
+}
+
+/// Whether this update run carries an explicit download-base override.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BaseOverride {
+    /// A set, non-empty `PRIME_AGENT_DOWNLOAD_BASE_URL` — the escape hatch
+    /// when the recorded source is gone; the user's own choice.
+    Explicit,
+    /// No override: the recorded install source (or the default) rides.
+    Inherited,
+}
+
+impl BaseOverride {
+    /// The caller's override state, read from the environment.
+    fn from_env() -> Self {
+        if std::env::var(ENV_DOWNLOAD_BASE_URL).is_ok_and(|value| !value.trim().is_empty()) {
+            Self::Explicit
+        } else {
+            Self::Inherited
+        }
+    }
+}
+
+/// The effective base's provenance, surfaced for the update report and the
+/// adoption event.
+#[derive(Clone, Copy)]
+pub enum DownloadBaseSource {
+    /// The explicit env override.
+    Env,
+    /// The install marker's recorded `base` line.
+    Marker,
+    /// The official bucket (no override, no recorded base).
+    Default,
+}
+
+impl DownloadBaseSource {
+    /// The fixed telemetry vocabulary for this provenance.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Env => "env",
+            Self::Marker => "marker",
+            Self::Default => "default",
+        }
+    }
+}
+
+/// The effective base's provenance: the explicit override, else the
+/// recorded install source, else the default.
+#[must_use]
+pub fn download_base_source() -> DownloadBaseSource {
+    if BaseOverride::from_env() == BaseOverride::Explicit {
+        DownloadBaseSource::Env
+    } else if installed_base(&install_prefix()).is_some() {
+        DownloadBaseSource::Marker
+    } else {
+        DownloadBaseSource::Default
+    }
+}
+
+/// The effective base's transport kind for reports and telemetry: never
+/// the URL itself (a base can be a private mirror), only its shape.
+#[derive(Clone, Copy)]
+pub enum DownloadBaseKind {
+    /// A GitHub releases base (the release-asset routes).
+    GithubReleases,
+    /// Plain http — only ever an explicitly consented source.
+    Http,
+    /// Any other https base.
+    Https,
+}
+
+impl DownloadBaseKind {
+    /// The fixed telemetry vocabulary for this base kind.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::GithubReleases => "github-releases",
+            Self::Http => "http",
+            Self::Https => "https",
+        }
+    }
+
+    /// The kind of one base URL.
+    #[must_use]
+    pub fn of(base_url: &str) -> Self {
+        if super::release::is_github_releases_base(base_url) {
+            Self::GithubReleases
+        } else if base_url.starts_with("http://") {
+            Self::Http
+        } else {
+            Self::Https
+        }
+    }
 }
 
 /// The install prefix the launcher probe reads (`PRIME_AGENT_RUST_PREFIX`,
@@ -199,7 +393,64 @@ pub async fn run_installer(
 ) -> std::result::Result<Installed, UpdateFailure> {
     let prefix = install_prefix();
     let channel = channel.or_else(|| installed_channel(&prefix));
-    run_installer_from(&installer_script_url(channel), &prefix, channel, output).await
+    // The base this run installs from, remembered across the script's
+    // publish: the official stable script's v1 marker would otherwise
+    // erase it (see [`re_record_base`]).
+    let installed_from = std::env::var(ENV_DOWNLOAD_BASE_URL)
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| installed_base(&prefix));
+    // The interpreter is resolved BEFORE the fetch: the script file the
+    // URL serves must match the interpreter's invocation form (the sh
+    // scripts ride stdin, the ps1 script rides -File). Git Bash keeps the
+    // sh route (an sh-installed machine runs the same script it was
+    // installed with); no trusted Git Bash takes the system PowerShell
+    // and the ps1 route (#41).
+    let interpreter = InstallerInterpreter::trusted()?;
+    let url = installer_url(&interpreter, channel);
+    let result = run_installer_from(&url, &interpreter, &prefix, channel, output).await;
+    if result.is_ok() {
+        if let Some(base) = &installed_from {
+            re_record_base(&prefix, base);
+        }
+    }
+    result
+}
+
+/// Re-record the download base this funnel just installed from, into the
+/// marker the installer script wrote: the official stable script still
+/// writes a v1 marker (no `base` line), so without this a mirror-base
+/// install loses its recorded source to the FIRST successful update —
+/// the exact silent reversion issue #17 opens with. A script that already
+/// writes the base itself (this fork's scripts) passes through untouched,
+/// and an encoded (ps1-written) marker is left alone — appending ASCII to
+/// UTF-16 would corrupt it, and this funnel's scripts never write one.
+fn re_record_base(prefix: &Path, base: &str) {
+    use std::fmt::Write as _;
+    let path = prefix.join("share/prime-agent/.prime-agent-install");
+    let Ok(bytes) = std::fs::read(&path) else {
+        return;
+    };
+    if bytes.contains(&0) || bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        return;
+    }
+    let Ok(mut marker) = String::from_utf8(bytes) else {
+        return;
+    };
+    if marker.lines().any(|line| line.trim().starts_with("base ")) {
+        return;
+    }
+    if !marker.ends_with('\n') {
+        marker.push('\n');
+    }
+    let _ = writeln!(marker, "base {base}");
+    if base.starts_with("http://") {
+        let _ = writeln!(marker, "allow-http 1");
+    }
+    // The install already succeeded; a failed provenance patch must never
+    // turn it into a reported failure, so the write error is dropped by
+    // design (the next run re-records).
+    let _ = std::fs::write(&path, marker);
 }
 
 /// Run the takeover update from one explicit script URL and install
@@ -214,8 +465,9 @@ pub async fn run_installer(
 ///
 /// # Errors
 /// Returns the failure message for every non-installing outcome.
-pub async fn run_installer_from(
+pub(crate) async fn run_installer_from(
     url: &str,
+    interpreter: &InstallerInterpreter,
     prefix: &Path,
     channel: Option<&'static str>,
     output: InstallerOutput,
@@ -223,10 +475,25 @@ pub async fn run_installer_from(
     current_target().map_err(|error| UpdateFailure {
         message: format!("{error:#}"),
     })?;
-    let (script, handle) = fetch_script(url).await.map_err(|error| UpdateFailure {
-        message: format!("could not download the installer from {url}: {error:#}"),
+    let (script, handle) = fetch_script(url, interpreter.script_extension())
+        .await
+        .map_err(|error| {
+        let mut failure = UpdateFailure {
+            message: format!("could not download the installer from {url}: {error:#}"),
+        };
+        // A release-asset route serves the installer the release pipeline
+        // renders: stable rides the `latest/download/` redirect, beta the
+        // rolling `nightly` release — route misses carry the rerun source
+        // and the override knob the old refusal gate named (the beta route
+        // 404s until the first nightly release exists).
+        if url.contains("/latest/download/") || url.contains("/download/nightly/") {
+            failure.message.push_str(
+                "; the recorded release base serves the rendered installer pair itself (stable at the release's `latest/download/` assets, beta at the rolling `nightly` release) — rerun the installer from that source, or set PRIME_AGENT_DOWNLOAD_BASE_URL to override",
+            );
+        }
+        failure
     })?;
-    let result = execute_script(&handle, &[], prefix, channel, output).await;
+    let result = execute_script(&script, &handle, &[], prefix, channel, output, interpreter).await;
     let _ = std::fs::remove_file(&script);
     result?;
     let version = launcher_version(prefix).await;
@@ -247,13 +514,21 @@ pub async fn run_bundled_installer(
     prefix: &Path,
     args: &[&std::ffi::OsStr],
 ) -> std::result::Result<Installed, UpdateFailure> {
+    // The local modes run under the sh interpreter or not at all: the
+    // bundled installer is the sh script, resolved before the write (the
+    // script file's name rides the interpreter's form). On unix this is
+    // /bin/sh — the interpreter [`InstallerInterpreter::trusted`]
+    // resolves there too.
+    let interpreter = InstallerInterpreter::trusted_sh()?;
     // `mut` serves the Windows handoff's post-pre-flight rewind; the
     // unix path only ever borrows the handle.
     #[cfg_attr(not(windows), allow(unused_mut))]
     let (script, mut handle) =
-        write_script(BUNDLED_INSTALLER.as_bytes()).map_err(|error| UpdateFailure {
-            message: format!("could not write the bundled installer: {error:#}"),
-        })?;
+        write_script(BUNDLED_INSTALLER.as_bytes(), interpreter.script_extension()).map_err(
+            |error| UpdateFailure {
+                message: format!("could not write the bundled installer: {error:#}"),
+            },
+        )?;
     #[cfg(windows)]
     if caller_owns_payload(prefix) {
         // THE HANDOFF (Windows rename rule): this process's image sits inside
@@ -296,11 +571,8 @@ pub async fn run_bundled_installer(
                 message: format!("could not run the installer: {error}"),
             }
         })?;
-        let shell = trusted_shell().inspect_err(|_| {
-            let _ = std::fs::remove_file(&script);
-        })?;
         let mut command = installer_child(
-            &shell,
+            &interpreter,
             prefix,
             None,
             pa_types::platform::agent_dir().as_deref(),
@@ -339,7 +611,16 @@ pub async fn run_bundled_installer(
         })?;
         return Ok(Installed { version: None });
     }
-    let result = execute_script(&handle, args, prefix, None, InstallerOutput::Inherit).await;
+    let result = execute_script(
+        &script,
+        &handle,
+        args,
+        prefix,
+        None,
+        InstallerOutput::Inherit,
+        &interpreter,
+    )
+    .await;
     let _ = std::fs::remove_file(&script);
     result?;
     Ok(Installed {
@@ -415,9 +696,9 @@ async fn local_mode_preflight(
     prefix: &Path,
     args: &[&std::ffi::OsStr],
 ) -> std::result::Result<(), UpdateFailure> {
-    let shell = trusted_shell()?;
+    let interpreter = InstallerInterpreter::trusted_bash()?;
     let mut command = installer_child(
-        &shell,
+        &interpreter,
         prefix,
         None,
         pa_types::platform::agent_dir().as_deref(),
@@ -482,6 +763,29 @@ fn installed_version(prefix: &Path) -> Option<String> {
     (!version.is_empty()).then(|| version.to_string())
 }
 
+/// The installed payload's download base, read from the install marker's
+/// "base <url>" line (the installer records the base it resolved — the env
+/// override or its own default — so updates can follow the install source
+/// instead of silently switching to the official bucket). `None` when the
+/// marker is absent, predates the line, or fails the same ownership gate
+/// as [`installed_channel`]: a foreign marker must never steer the update
+/// onto an attacker's download base. The value must carry an http(s)
+/// scheme — anything else is a corrupt marker, not a base.
+#[must_use]
+pub fn installed_base(prefix: &Path) -> Option<String> {
+    let bytes = std::fs::read(prefix.join("share/prime-agent/.prime-agent-install")).ok()?;
+    let bytes = normalize_marker_bytes(&bytes);
+    let marker = String::from_utf8_lossy(&bytes);
+    // The same ownership proof as the channel read: a foreign marker never
+    // steers the update onto an attacker's download base.
+    installed_channel(prefix)?;
+    let base = marker
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("base "))?
+        .trim();
+    (base.starts_with("https://") || base.starts_with("http://")).then(|| base.to_string())
+}
+
 /// The installed payload's channel, read from the install marker (the
 /// installer's own `.prime-agent-install` under the prefix's share dir;
 /// its first line is "channel <name>"). `None` when the marker is absent
@@ -522,7 +826,7 @@ pub fn installed_channel(prefix: &Path) -> Option<&'static str> {
 /// # Errors
 /// Returns an error when the request fails, answers a non-success status,
 /// or the body cannot be read or written.
-async fn fetch_script(url: &str) -> Result<(PathBuf, std::fs::File)> {
+async fn fetch_script(url: &str, extension: &str) -> Result<(PathBuf, std::fs::File)> {
     // The script runs with this user's credentials: a plaintext fetch would
     // hand the run to anyone on the path.
     anyhow::ensure!(
@@ -548,24 +852,34 @@ async fn fetch_script(url: &str) -> Result<(PathBuf, std::fs::File)> {
     if bytes.is_empty() {
         anyhow::bail!("the installer script at {url} was empty");
     }
-    write_script(&bytes)
+    write_script(&bytes, extension)
 }
-
 /// Write installer script bytes to a per-run temp file, created fresh
 /// under an unguessable name and returned together with the OPEN HANDLE
 /// the bytes were written through. The temp directory is writable by
 /// every process of this user (and, under a permissive umask, by every
 /// local user), so a script the child later re-opens BY NAME could be
 /// swapped between this write and the run — executing the swap with the
-/// credentials this funnel is hardened to guard. The handle is therefore
-/// the only thing every consumer hands to the child (as its stdin, the
-/// `curl|sh` one-liner's own invocation form): the bytes that run are
-/// the bytes written here, and the name only serves the post-run
-/// cleanup.
-fn write_script(bytes: &[u8]) -> Result<(PathBuf, std::fs::File)> {
+/// credentials this funnel is hardened to guard. The stdin legs are
+/// therefore given the handle only (as their stdin, the `curl|sh`
+/// one-liner's own invocation form): the bytes that run are the bytes
+/// written here, and the name only serves the post-run cleanup. The
+/// PowerShell leg re-opens the file BY NAME (`-File`, the invocation
+/// whose trust-domain difference [`InstallerInterpreter::invocation`]
+/// argues): on Windows the temp directory is user-scoped — the same
+/// trust domain as this process — and the unix shared-temp swap hazard
+/// does not exist there.
+///
+/// Windows hands out a READ-ONLY handle: PowerShell's `-File` open shares
+/// read only, so any live handle carrying write access makes it fail the
+/// open with `ERROR_SHARING_VIOLATION` — reported as a missing file, exit
+/// 1, installer never run (issue #131). The unix build keeps the writable
+/// handle it has always handed out; both legs read the same bytes.
+fn write_script(bytes: &[u8], extension: &str) -> Result<(PathBuf, std::fs::File)> {
     let script = std::env::temp_dir().join(format!(
-        "prime-agent-update-{}.sh",
-        uuid::Uuid::now_v7().simple()
+        "prime-agent-update-{}.{}",
+        uuid::Uuid::now_v7().simple(),
+        extension
     ));
     let mut options = std::fs::OpenOptions::new();
     options.create_new(true).read(true).write(true);
@@ -589,307 +903,24 @@ fn write_script(bytes: &[u8]) -> Result<(PathBuf, std::fs::File)> {
     script_file
         .seek(SeekFrom::Start(0))
         .with_context(|| format!("rewind {}", script.display()))?;
+    // Windows: PowerShell's `-File` re-opens this file by name and shares
+    // read only, so the child gets a read-only handle (issue #131). The
+    // writer is dropped first — Windows admits a restrictive share mask only
+    // once no live handle holds write access — and that ordering costs
+    // nothing here: the Windows temp directory is this user's own trust
+    // domain, so the by-name swap the write-then-hold order guards against
+    // is out of scope on that platform (see the doc comment above).
+    #[cfg(windows)]
+    let script_file =
+        std::fs::File::open(&script).with_context(|| format!("reopen {}", script.display()))?;
     Ok((script, script_file))
 }
 
-/// The trusted interpreter for the installer child (the `curl|sh`
-/// one-liner's own): the absolute /bin/sh on unix — never PATH-resolved,
-/// so a poisoned `PATH` cannot substitute the interpreter that runs the
-/// installer with the inherited credentials.
-#[cfg(not(windows))]
-fn trusted_shell() -> PathBuf {
-    PathBuf::from("/bin/sh")
-}
+mod interpreter;
 
-/// On Windows the kernel shell default's TRUSTED Git Bash roots -
-/// hardcoded install-dir literals, never PATH and never `where bash.exe`
-/// (the `get_shell_config` fallback that serves the kernel shell would
-/// let a repo-controlled `PATH` place the interpreter that receives the
-/// inherited `GITHUB_TOKEN`; the funnel must not use it).
-///
-/// # Errors
-/// Returns the failure when no trusted Git Bash root exists.
+use interpreter::{execute_script, launcher_version, InstallerInterpreter};
 #[cfg(windows)]
-fn trusted_shell() -> std::result::Result<std::path::PathBuf, UpdateFailure> {
-    crate::platform::shell::default_kernel_bash_shell()
-        .map(std::path::PathBuf::from)
-        .ok_or_else(|| UpdateFailure {
-            // No shellPath guidance here: the funnel, like its unix side
-            // (the hardcoded /bin/sh), resolves only the trusted roots -
-            // the settings key serves the kernel shell, not this privileged
-            // execution (the promise would lie).
-            message: "could not run the installer: no Git Bash found at \
-                  the trusted install roots \
-                  (C:\\Program Files\\Git\\bin\\bash.exe); install \
-                  Git for Windows (https://git-scm.com/download/win) \
-                  to update from this machine"
-                .to_string(),
-        })
-}
-
-/// The installer child's working directory: a private, persistent,
-/// user-owned directory under the agent state dir.
-///
-/// Never the caller's cwd (an untrusted repository checkout can plant
-/// the modules and config a child would execute), never the shared temp
-/// directory (writable by every local user, and a hostile `TMPDIR` can
-/// aim it anywhere), never the home directory itself (commonly
-/// world-traversable, and a relative or absent `HOME` must not resolve
-/// against the caller's cwd), and never a directory this run deletes:
-/// the installer child spawns and waits on the restart CLI
-/// (`update_flow/daemon_restart.rs`) from this cwd, so a swept per-run
-/// directory would pull the ground out from under the still-running
-/// child (the successor supervisor deliberately does not inherit this
-/// cwd; it boots from the home directory). `<agent-dir>/update-cwd` is
-/// created `0700` (best effort on existing directories), refuses a
-/// symlinked or non-directory leaf before restricting anything, resolves
-/// to its canonical path, and is never removed.
-fn installer_child_cwd(agent_dir: Option<&Path>) -> std::result::Result<PathBuf, UpdateFailure> {
-    let failure = |message: String| UpdateFailure {
-        message: format!("could not resolve a private installer working directory: {message}"),
-    };
-    let Some(agent_dir) = agent_dir else {
-        return Err(failure(
-            "no agent state directory resolves (no home directory)".to_string(),
-        ));
-    };
-    if !agent_dir.is_absolute() {
-        return Err(failure(format!(
-            "the agent state directory {} is not absolute",
-            agent_dir.display()
-        )));
-    }
-    let cwd = agent_dir.join("update-cwd");
-    // Record only the product's own directories (`agent_dir` and its
-    // `~/.prime`-shaped parent) when this call creates them so they are
-    // tightened best-effort without touching missing prefixes above them.
-    let mut created: Vec<PathBuf> = Vec::new();
-    if let Some(agent_parent) = agent_dir.parent() {
-        for candidate in [Some(agent_dir), Some(agent_parent)] {
-            let Some(candidate) = candidate else { continue };
-            if std::fs::symlink_metadata(candidate).is_err() {
-                created.push(candidate.to_path_buf());
-            }
-        }
-    }
-    // Reject a non-directory leaf BEFORE creating or restricting
-    // anything: `create_dir_all` and `restrict_dir` both follow symlinks,
-    // so an `update-cwd` symlink standing in for a directory would have
-    // its TARGET chmod'd to 0700 (stripping other users' access) before
-    // the symlink check refused it.
-    match std::fs::symlink_metadata(&cwd) {
-        Ok(metadata) if !metadata.is_dir() => {
-            return Err(failure(format!(
-                "{} exists and is not a directory",
-                cwd.display()
-            )));
-        }
-        Ok(_) => {}
-        Err(_) => {
-            if let Err(error) = std::fs::create_dir_all(&cwd) {
-                return Err(failure(format!(
-                    "could not create {}: {error}",
-                    cwd.display()
-                )));
-            }
-        }
-    }
-    for path in &created {
-        // Only a real directory is tightened: `restrict_dir` follows
-        // symlinks, and nothing but the directory this call just created
-        // may be chmod'd.
-        if std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir()) {
-            let _ = crate::platform::perms::restrict_dir(path);
-        }
-    }
-    // Tighten a pre-existing agent dir only when it is a real directory,
-    // never through a symlink.
-    if std::fs::symlink_metadata(agent_dir).is_ok_and(|metadata| metadata.is_dir()) {
-        let _ = crate::platform::perms::restrict_dir(agent_dir);
-    }
-    let _ = crate::platform::perms::restrict_dir(&cwd);
-    std::fs::canonicalize(&cwd)
-        .map_err(|error| failure(format!("could not resolve {}: {error}", cwd.display())))
-}
-
-/// Build the installer's child command: [`trusted_shell`]'s interpreter
-/// running from [`installer_child_cwd`]'s private persistent directory
-/// (never the caller's cwd and never the shared temp directory), with the
-/// installer's env knobs (the caller completes it with the
-/// `-s --` form — the `curl|sh` one-liner's own — where the script rides
-/// the child's stdin from the handle [`write_script`] returned and
-/// `args` stay the child's positional parameters), so both wait modes
-/// ([`execute_script`]) and the Windows handoff spawn this same command:
-/// the install prefix riding the child's environment as the installer's
-/// own knob, so the script publishes exactly where the probe looks —
-/// every other `PRIME_AGENT_RUST_*` knob passes through untouched.
-fn installer_child(
-    shell: &Path,
-    prefix: &Path,
-    channel: Option<&'static str>,
-    agent_dir: Option<&Path>,
-) -> std::result::Result<tokio::process::Command, UpdateFailure> {
-    let mut command = tokio::process::Command::new(shell);
-    command.current_dir(installer_child_cwd(agent_dir)?);
-    command.env(ENV_PREFIX, prefix);
-    // The check knobs are the PRE-FLIGHT's alone: a user shell carrying
-    // either would make the real run validate and exit without
-    // publishing, so the shared builder strips both (the pre-flight sets
-    // its own back after this).
-    command.env_remove("PRIME_AGENT_ROLLBACK_CHECK");
-    command.env_remove("PRIME_AGENT_ARCHIVE_CHECK");
-    // The requested channel wins; otherwise the update stays on the channel
-    // the install marker records (the fetched script's own default is the
-    // stable render, so a beta install would silently switch channels).
-    if let Some(channel) = channel.or_else(|| installed_channel(prefix)) {
-        command.env(ENV_RELEASE_CHANNEL, channel);
-    }
-    Ok(command)
-}
-
-/// Exec the script and wait for it: [`trusted_shell`]'s interpreter
-/// under [`installer_child`]'s env wiring, the `-s --` form with the
-/// script riding the child's stdin from the handle [`write_script`]
-/// returned (the shared temp directory can never swap the bytes under a
-/// name — the handle IS what runs) and `args` as the child's positional
-/// parameters. The script's own
-/// die messages already streamed with [`InstallerOutput::Inherit`];
-/// with [`InstallerOutput::Capture`] the tail becomes the failure
-/// message.
-///
-/// # Errors
-/// Returns the failure when the script cannot start or exits nonzero.
-async fn execute_script(
-    script: &std::fs::File,
-    args: &[&std::ffi::OsStr],
-    prefix: &Path,
-    channel: Option<&'static str>,
-    output: InstallerOutput,
-) -> std::result::Result<(), UpdateFailure> {
-    #[cfg(windows)]
-    let shell = trusted_shell()?;
-    #[cfg(not(windows))]
-    let shell = trusted_shell();
-    let stdin = std::process::Stdio::from(script.try_clone().map_err(|error| UpdateFailure {
-        message: format!("could not run the installer: {error}"),
-    })?);
-    let mut command = installer_child(
-        &shell,
-        prefix,
-        channel,
-        pa_types::platform::agent_dir().as_deref(),
-    )?;
-    command.arg("-s").arg("--").args(args).stdin(stdin);
-    match output {
-        InstallerOutput::Inherit => {
-            let status = command.status().await.map_err(|error| UpdateFailure {
-                message: format!("could not run the installer: {error}"),
-            })?;
-            if status.success() {
-                return Ok(());
-            }
-            Err(UpdateFailure {
-                message: match status.code() {
-                    Some(code) => format!(
-                        "the installer exited with code {code}; the current install was kept"
-                    ),
-                    None => {
-                        "the installer was terminated by a signal; the current install was kept"
-                            .to_string()
-                    }
-                },
-            })
-        }
-        InstallerOutput::Capture => {
-            // The TUI owns the terminal: no controlling tty, and the
-            // child's stdin is the script itself — so the script cannot
-            // open /dev/tty to prompt and never reads a terminal.
-            #[cfg(unix)]
-            crate::platform::process::set_new_session(command.as_std_mut());
-            let captured = command.output().await.map_err(|error| UpdateFailure {
-                message: format!("could not run the installer: {error}"),
-            })?;
-            if captured.status.success() {
-                return Ok(());
-            }
-            let tail = output_tail(&captured);
-            let detail = tail.map_or_else(String::new, |tail| format!(":\n{tail}"));
-            Err(UpdateFailure {
-                message: match captured.status.code() {
-                    Some(code) => {
-                        format!("the installer exited with code {code}{detail}")
-                    }
-                    None => {
-                        format!("the installer was terminated by a signal{detail}")
-                    }
-                },
-            })
-        }
-    }
-}
-
-/// The last informative lines of a captured installer run (die messages go
-/// to stderr; a silent failure falls back to stdout's last line).
-fn output_tail(captured: &std::process::Output) -> Option<String> {
-    let stderr = String::from_utf8_lossy(&captured.stderr);
-    let mut last_stderr: Vec<String> = stderr
-        .lines()
-        .rev()
-        .map(|line| line.trim().to_string())
-        .filter(|line| !line.is_empty())
-        .take(3)
-        .collect();
-    if last_stderr.is_empty() {
-        let stdout = String::from_utf8_lossy(&captured.stdout);
-        last_stderr = stdout
-            .lines()
-            .rev()
-            .map(|line| line.trim().to_string())
-            .filter(|line| !line.is_empty())
-            .take(1)
-            .collect();
-    }
-    last_stderr.reverse();
-    let joined = last_stderr.join("\n");
-    (!joined.is_empty()).then_some(joined)
-}
-
-/// The installed launcher's `--version` answer: the takeover layout's `bin/prime-agent` first, the
-/// pre-takeover `bin/prime-agent-rust` second, and only answers stamped `-continuous.<commit>`
-/// count (the TS product's launcher never matches).
-async fn launcher_version(prefix: &Path) -> Option<String> {
-    // The launcher names: the .cmd twin on Windows (the sh-script launcher
-    // cannot be exec'd by CreateProcess; Rust runs .cmd through cmd.exe),
-    // the sh launcher pair on unix (the pre-takeover name second).
-    #[cfg(windows)]
-    const LAUNCHER_NAMES: [&str; 2] = ["prime-agent.cmd", "prime-agent"];
-    #[cfg(not(windows))]
-    const LAUNCHER_NAMES: [&str; 2] = ["prime-agent", "prime-agent-rust"];
-    for name in LAUNCHER_NAMES {
-        let launcher = prefix.join("bin").join(name);
-        if !launcher.is_file() {
-            continue;
-        }
-        let probe = tokio::process::Command::new(&launcher)
-            .arg("--version")
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .kill_on_drop(true)
-            .output();
-        let Ok(output) = tokio::time::timeout(LAUNCHER_PROBE_TIMEOUT, probe).await else {
-            continue;
-        };
-        let Ok(output) = output else {
-            continue;
-        };
-        let first = String::from_utf8_lossy(&output.stdout);
-        let version = first.lines().next().map(str::trim).unwrap_or_default();
-        if running_commit(version).is_some() {
-            return Some(version.to_string());
-        }
-    }
-    None
-}
+use interpreter::{installer_child, output_tail};
 
 #[cfg(test)]
 mod tests;
