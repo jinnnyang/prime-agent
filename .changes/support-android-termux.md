@@ -1,0 +1,1 @@
+- Added Android aarch64 Termux installation through the `linux-arm64` release and the Termux glibc runtime: the installer detects Termux before the glibc check, relinks the payload, prepares the kernel Python with pip, and writes a launcher that clears `LD_PRELOAD`.

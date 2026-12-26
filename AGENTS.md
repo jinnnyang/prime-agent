@@ -124,3 +124,10 @@ Layering rules:
 ## References
 
 - Cursor Bugbot's PR review rules (`.cursor/BUGBOT.md`) mirror the standards in this file - update both whenever either changes.
+
+## Branch rules: support-android-termux
+
+- Every `.rs` source change in this branch carries a `// @fork-change: support-android-termux | <OP> | symbols=<names> | why=<purpose> | ref=<source>` marker, updated with the code.
+- One marker covers one contiguous change block. A deletion marker stays at the deleted code's original position with one blank line before and after.
+- Do not add markers to Markdown, JSON, TOML, YAML, `.changes`, lockfiles, generated files, or other non-source files.
+- Run the fork branch annotation check before committing.
