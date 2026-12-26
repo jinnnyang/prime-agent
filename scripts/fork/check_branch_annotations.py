@@ -2,7 +2,7 @@
 """Validate `// @fork-change` annotations on a feature branch.
 
 The marker grammar lives in docs/fork/branch-change-annotations.md. The check
-compares the working branch against its base ref (default: origin/upstream),
+compares the working branch against its base ref (default: origin/upstream-main),
 requires a marker for every changed Rust hunk, validates every marker's fields
 and branch slug, and rejects markers in non-source files.
 """
@@ -55,7 +55,7 @@ def current_branch(root: Path, explicit: str | None) -> str:
 
 
 def resolve_base(root: Path, explicit: str | None) -> str:
-    base = explicit or os.environ.get("FORK_BASE_REF") or "origin/upstream"
+    base = explicit or os.environ.get("FORK_BASE_REF") or "origin/upstream-main"
     result = git(root, ["rev-parse", "--verify", "--quiet", f"{base}^{{commit}}"], check=False)
     if result.returncode != 0:
         raise SystemExit(f"base ref {base!r} does not exist (use --base or FORK_BASE_REF)")
@@ -221,7 +221,7 @@ def check_rust_hunks(root: Path, merge_base: str, branch: str) -> tuple[list[str
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base", help="base ref to diff against (default: origin/upstream)")
+    parser.add_argument("--base", help="base ref to diff against (default: origin/upstream-main)")
     parser.add_argument("--branch", help="branch slug to require in markers")
     args = parser.parse_args()
 
