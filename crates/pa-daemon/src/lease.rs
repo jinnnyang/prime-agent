@@ -76,6 +76,10 @@ impl SessionAlreadyActiveError {
 #[must_use]
 pub fn canonical_session_path(path: &Path) -> PathBuf {
     let mut missing = Vec::new();
+    // @fork-change: preserve-session-history | MODIFY | symbols=canonical_session_path | why=Normalize a `..` in the missing tail of a session path lexically so lease and append agree | ref=issue#80
+    // A `..` in the missing tail cancels the name above it. Nothing in the
+    // tail exists, so this is lexical and cannot follow a symlink.
+    let mut pending_parents = 0usize;
     let mut existing = path;
     loop {
         if let Ok(canonical) = existing.canonicalize() {
@@ -86,7 +90,15 @@ pub fn canonical_session_path(path: &Path) -> PathBuf {
         }
         match (existing.parent(), existing.file_name()) {
             (Some(parent), Some(name)) => {
-                missing.push(name);
+                if pending_parents == 0 {
+                    missing.push(name);
+                } else {
+                    pending_parents -= 1;
+                }
+                existing = parent;
+            }
+            (Some(parent), None) if existing.ends_with("..") => {
+                pending_parents += 1;
                 existing = parent;
             }
             _ => return path.to_path_buf(),
@@ -643,6 +655,32 @@ mod tests {
         drop(shared);
         let next = acquire_runtime_session_lease(&path, dir.path()).unwrap();
         assert_eq!(next.session_path, canonical_session_path(&path));
+    }
+
+    // @fork-change: preserve-session-history | ADD | symbols=canonical_session_path_normalizes_a_dotdot_in_the_missing_tail | why=Pin the lexical `..` cancellation in the missing tail of a session path | ref=issue#80
+    #[test]
+    fn canonical_session_path_normalizes_a_dotdot_in_the_missing_tail() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missing/../session.jsonl");
+        assert_eq!(
+            canonical_session_path(&path),
+            dir.path().canonicalize().unwrap().join("session.jsonl")
+        );
+    }
+
+    // @fork-change: preserve-session-history | ADD | symbols=a_lease_taken_before_its_session_directory_exists_accepts_the_appends_that_follow | why=Pin that a lease taken before the session directory exists owns the appends that follow | ref=issue#63
+    #[test]
+    fn a_lease_taken_before_its_session_directory_exists_accepts_the_appends_that_follow() {
+        let dir = tempfile::tempdir().unwrap();
+        // The `.` segment keeps the spelling taken at acquisition apart from the canonical path
+        // the append computes once the directory exists.
+        let path = dir.path().join("sessions/./session.jsonl");
+        let lease = acquire_runtime_session_lease(&path, dir.path()).unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "{}\n").unwrap();
+        lease
+            .append(&path, b"{}\n")
+            .expect("the lease taken before the directory existed owns its appends");
     }
 
     #[test]

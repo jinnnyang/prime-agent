@@ -100,7 +100,8 @@ impl Worker {
                 if let Some(store) = core.store.as_mut() {
                     // TS `appendModelChange` records every switch, even to
                     // the current model.
-                    let _ = store.persist_entry(
+                    // @fork-change: preserve-session-history | MODIFY | symbols=Worker::handle_set_model | why=Log a model-change row that fails to persist instead of dropping it | ref=issue#64
+                    store.persist_entry_logged(
                         "model_change",
                         serde_json::json!({ "provider": provider, "modelId": model_id }),
                     );
@@ -190,7 +191,8 @@ impl Worker {
             let cwd = {
                 let mut core = core.lock().unwrap();
                 if let Some(store) = core.store.as_mut() {
-                    let _ = store.persist_entry(
+                    // @fork-change: preserve-session-history | MODIFY | symbols=Worker::handle_set_thinking_level | why=Log a thinking-level row that fails to persist instead of dropping it | ref=issue#64
+                    store.persist_entry_logged(
                         "thinking_level_change",
                         serde_json::json!({ "thinkingLevel": effective }),
                     );

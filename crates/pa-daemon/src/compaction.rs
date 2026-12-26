@@ -247,7 +247,8 @@ impl CompactionManager {
                 .unwrap_or(first_kept_entry_id)
         };
         fields["firstKeptEntryId"] = json!(first_kept_entry_id);
-        let _ = store.persist_entry("compaction", fields);
+        // @fork-change: preserve-session-history | MODIFY | symbols=CompactionManager::persist_compaction | why=Log a compaction row that fails to persist instead of dropping it | ref=issue#64
+        store.persist_entry_logged("compaction", fields);
     }
 
     /// Persist the post-compaction `ipython_state` row and broadcast its `message_start`/

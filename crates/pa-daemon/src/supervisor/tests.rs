@@ -966,7 +966,9 @@ async fn a_saved_session_listing_skips_stored_factory_specs_while_the_factory_is
     std::fs::create_dir_all(&sessions).unwrap();
     let mut session = crate::session_store::SessionFile::create("/tmp", None, 0);
     let path = sessions.join(format!("{}.jsonl", session.session_id()));
+    // @fork-change: preserve-session-history | ADD | symbols=a_saved_session_listing_skips_stored_factory_specs_while_the_factory_is | why=Give the saved session a message so it stays visible under the unnamed-empty rule | ref=issue#135
     session.set_path(path.clone());
+    session.append_message(&json!({"role": "user", "content": "hi", "timestamp": 1u64}));
     session.rewrite().unwrap();
     let harness = pa_core::refinement::get_local_harness_state_dir(
         crate::scheduled_jobs::session_artifact_dir(&path, session.session_id()).as_deref(),
@@ -997,6 +999,55 @@ async fn a_saved_session_listing_skips_stored_factory_specs_while_the_factory_is
     let rows = lines[0]["data"]["sessions"].as_array().unwrap();
     assert_eq!(rows.len(), 1);
     assert!(rows[0].get("factorySpecs").is_none(), "{rows:?}");
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+// @fork-change: preserve-session-history | ADD | symbols=a_saved_session_listing_hides_unnamed_empty_sessions | why=Pin that a metadata-only unnamed session stays hidden while a named empty one stays listed | ref=issue#135
+#[tokio::test]
+async fn a_saved_session_listing_hides_unnamed_empty_sessions() {
+    let root = std::env::temp_dir().join(format!("pa-saved-empty-{}", uuid::Uuid::new_v4()));
+    let sessions = root.join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    // A metadata-only startup session: header plus model/state rows, no messages.
+    let mut hidden = crate::session_store::SessionFile::create("/tmp", None, 0);
+    let hidden_path = sessions.join(format!("{}.jsonl", hidden.session_id()));
+    hidden.set_path(hidden_path.clone());
+    hidden.append_model_change("p", "m");
+    hidden.rewrite().unwrap();
+    // A named empty session stays visible: the name is user intent.
+    let mut named = crate::session_store::SessionFile::create("/tmp", None, 0);
+    let named_path = sessions.join(format!("{}.jsonl", named.session_id()));
+    named.set_path(named_path);
+    named.append_session_info("scratch");
+    named.rewrite().unwrap();
+    let supervisor = Arc::new(
+        Supervisor::new(SupervisorOptions {
+            socket_path: root.join("daemon.sock"),
+            agent_dir: root.join("agent"),
+        })
+        .expect("supervisor"),
+    );
+    let command = DaemonCommand::ListSavedSessions {
+        id: None,
+        active_session_id: None,
+        cwd: Some("/tmp".to_string()),
+        session_dir: Some(sessions.to_string_lossy().to_string()),
+        scope: Value::Null,
+        limit: None,
+        cursor: None,
+        rest: Map::new(),
+    };
+    let (stream, _frames) = mpsc::channel(64);
+    let lines = supervisor
+        .handle_saved_session_list(&command, "list", &stream)
+        .await;
+    let rows = lines[0]["data"]["sessions"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "only the named session is listed: {rows:?}");
+    assert_eq!(rows[0]["name"], json!("scratch"));
+    assert!(
+        hidden_path.exists(),
+        "hiding a row must not delete the session file"
+    );
     std::fs::remove_dir_all(&root).unwrap();
 }
 

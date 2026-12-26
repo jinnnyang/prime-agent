@@ -272,7 +272,12 @@ impl SessionUi {
                 reason,
             } => {
                 if active_session_id == self.active_session_id {
-                    self.apply_run_event(RunEvent::Ended, view);
+                    // @fork-change: preserve-session-history | MODIFY | symbols=SessionUi::apply_client_event | why=Flush held bash cards and busy state when the session closes | ref=issue#145
+                    // The close ends the run like any other boundary: held
+                    // bash cards settle into the transcript and open tool
+                    // cards get their terminal note. The session cannot run
+                    // again, so no later `turn_end` will flush them.
+                    self.end_run(view);
                     self.outcome_after_compaction = None;
                     view.retry = None;
                     view.compaction = None;

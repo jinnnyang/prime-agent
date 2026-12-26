@@ -242,6 +242,10 @@ impl Supervisor {
                     Ok(sessions) => moved.extend(sessions),
                     Err(error) => eprintln!("pa-daemon: usage ledger reconcile failed: {error:#}"),
                 }
+                // @fork-change: preserve-session-history | ADD | symbols=Supervisor::handle_saved_session_list | why=Hide unnamed sessions with no messages from the saved-session catalog | ref=issue#135
+                if !saved_session_is_visible(info, &persistent_shells, &factory_specs) {
+                    return true;
+                }
                 let row =
                     saved_session_row(info, &persistent_shells, &factory_specs, &usage, &models);
                 let mut item = json!({
@@ -319,6 +323,8 @@ impl Supervisor {
         if scope_current {
             infos.retain(|info| info.cwd == cwd);
         }
+        // @fork-change: preserve-session-history | ADD | symbols=Supervisor::handle_saved_session_list | why=Hide unnamed sessions with no messages from the saved-session catalog | ref=issue#135
+        infos.retain(|info| saved_session_is_visible(info, &persistent_shells, &factory_specs));
         // The saved catalog scan never visits session-artifacts, where RLM children
         // persist: merge the passive ledger walk so a passivated descendant stays
         // catalog-visible.
@@ -383,6 +389,8 @@ impl Supervisor {
                 }
             }
         }
+        // @fork-change: preserve-session-history | ADD | symbols=Supervisor::handle_saved_session_list | why=Hide unnamed sessions with no messages from the saved-session catalog | ref=issue#135
+        merged.retain(|info| saved_session_is_visible(info, &persistent_shells, &factory_specs));
         for info in &merged {
             let row = saved_session_row(
                 info,
@@ -1148,6 +1156,21 @@ pub(super) async fn stored_factory_specs(
     })
     .await
     .map_err(|error| anyhow!("saved-session factory spec reader failed: {error}"))
+}
+
+// @fork-change: preserve-session-history | ADD | symbols=saved_session_is_visible | why=Keep a metadata-only session visible when it has a name, a live persistent shell, or a stored factory spec | ref=issue#135
+/// The catalog's visibility rule for a metadata-only session: a file with no messages is
+/// startup noise once it also has no user name, no live persistent shell, and no stored
+/// factory spec. Hidden files stay on disk; an explicit resume still opens them.
+fn saved_session_is_visible(
+    info: &crate::session_store::SessionInfo,
+    persistent_shells: &std::collections::HashMap<String, Vec<Value>>,
+    factory_specs: &std::collections::HashMap<String, usize>,
+) -> bool {
+    info.message_count > 0
+        || info.name.is_some()
+        || persistent_shells.contains_key(&info.id)
+        || factory_specs.contains_key(&info.id)
 }
 
 pub(super) fn saved_session_row(

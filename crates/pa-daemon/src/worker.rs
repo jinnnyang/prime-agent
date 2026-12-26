@@ -1154,9 +1154,13 @@ pub(crate) fn emit_refinement_event_for_generation(
 ) -> bool {
     let mut core = core.lock().unwrap();
     if expected_generation.is_some_and(|generation| core.generation != generation) {
+        // @fork-change: preserve-session-history | ADD | symbols=emit_refinement_event_for_generation | why=Log a refinement event dropped by the origin session fence | ref=issue#75
+        log_dropped_refinement_write("event", review_session_id);
         return false;
     }
     if core.store.as_ref().map(SessionFile::session_id) != Some(review_session_id) {
+        // @fork-change: preserve-session-history | ADD | symbols=emit_refinement_event_for_generation | why=Log a refinement event dropped by the origin session fence | ref=issue#75
+        log_dropped_refinement_write("event", review_session_id);
         return false;
     }
     let sequence = core.last_event_sequence + 1;
@@ -1178,6 +1182,17 @@ pub(crate) fn emit_refinement_event_for_generation(
     true
 }
 
+// @fork-change: preserve-session-history | ADD | symbols=log_dropped_refinement_write | why=Log a refinement write refused by the origin session fence on the daemon stderr line | ref=issue#75
+/// Log a refinement write that the origin session fence refused. The callers
+/// of the `emit_refinement_*` functions may ignore the `bool`; this keeps the
+/// drop visible in the worker's captured stderr log, on the `pa-daemon:` stderr
+/// line format every other daemon log site uses.
+fn log_dropped_refinement_write(kind: &str, review_session_id: &str) {
+    eprintln!(
+        "pa-daemon: refinement write dropped ({kind}): origin session moved (session {review_session_id})"
+    );
+}
+
 pub(crate) fn emit_refinement_row_for_generation(
     core: &Arc<Mutex<SessionCore>>,
     events: &Arc<EventPump>,
@@ -1187,6 +1202,8 @@ pub(crate) fn emit_refinement_row_for_generation(
 ) -> bool {
     let mut core = core.lock().unwrap();
     if expected_generation.is_some_and(|generation| core.generation != generation) {
+        // @fork-change: preserve-session-history | ADD | symbols=emit_refinement_row_for_generation | why=Log a refinement row dropped by the origin session fence | ref=issue#75
+        log_dropped_refinement_write("row", review_session_id);
         return false;
     }
     {
@@ -1198,9 +1215,12 @@ pub(crate) fn emit_refinement_row_for_generation(
                 "autorefine.rows_dropped_session_moved",
                 &serde_json::Value::Null,
             );
+            // @fork-change: preserve-session-history | ADD | symbols=emit_refinement_row_for_generation | why=Log a refinement row dropped by the origin session fence | ref=issue#75
+            log_dropped_refinement_write("row", review_session_id);
             return false;
         }
-        let _ = store.persist_entry(
+        // @fork-change: preserve-session-history | MODIFY | symbols=emit_refinement_row_for_generation | why=Log a refinement row that fails to persist instead of dropping it | ref=issue#64
+        store.persist_entry_logged(
             "custom_message",
             json!({
                 "customType": message.get("customType").cloned().unwrap_or(Value::Null),

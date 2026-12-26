@@ -122,6 +122,79 @@ async fn refinement_row_cannot_broadcast_into_a_replacement_session() {
         .entries()
         .is_empty());
 }
+// @fork-change: preserve-session-history | ADD | symbols=fenced_refinement_row_logs_the_dropped_write | why=Pin that a fence-dropped refinement row logs the dropped write | ref=issue#75
+#[tokio::test]
+async fn fenced_refinement_row_logs_the_dropped_write() {
+    // The dropped-write line goes to the process stderr, which no in-process
+    // hook can read. The scenario therefore runs in a child test process, and
+    // its stderr is read back here.
+    const CHILD_ENV: &str = "PA_FENCED_REFINEMENT_ROW_LOG_CHILD";
+    if std::env::var_os(CHILD_ENV).is_some() {
+        let dir = tempfile::tempdir().unwrap();
+        let worker = Worker::new(
+            WorkerConfig {
+                socket_path: dir.path().join("worker.sock"),
+                supervisor_socket_path: std::path::PathBuf::new(),
+                token: "token".to_string(),
+                worker_instance_id: String::new(),
+                active_session_id: "original-active".to_string(),
+                agent_dir: dir.path().join("agent"),
+                recovery_journal_path: dir.path().join("recovery.jsonl"),
+                telemetry_disabled: None,
+                script: Some(json!({ "responses": [] })),
+            },
+            None,
+        );
+        let original = SessionFile::create("/tmp", None, 0);
+        let original_id = original.session_id().to_string();
+        let generation = {
+            let mut core = worker.core.lock().unwrap();
+            core.store = Some(original);
+            core.generation.clone()
+        };
+        worker.core.lock().unwrap().generation = "moved-generation".to_string();
+        let message = json!({
+            "role": "custom",
+            "customType": "refinement_outcome",
+            "content": "Refinement complete",
+            "display": true,
+            "details": { "refinementId": "refine-test" },
+        });
+        let accepted = emit_refinement_row_for_generation(
+            &worker.core,
+            &worker.events,
+            &original_id,
+            Some(&generation),
+            &message,
+        );
+        assert!(!accepted);
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "worker::tests::refinement_row_tests::fenced_refinement_row_logs_the_dropped_write",
+            "--nocapture",
+        ])
+        .env(CHILD_ENV, "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "the fenced row scenario failed: {output:?}"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let logged: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.starts_with("pa-daemon: refinement write dropped (row): "))
+        .collect();
+    assert_eq!(
+        logged.len(),
+        1,
+        "the dropped write is logged once: {stderr}"
+    );
+}
+
 /// `wait_until_idle` holds while a settled refinement outcome is parked on an
 /// otherwise idle worker (`core.busy == false`, empty queues) and releases only
 /// after `TurnRunner::apply_parked_refine_replies` applies and emits its rows

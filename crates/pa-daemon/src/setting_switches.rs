@@ -137,7 +137,8 @@ impl Worker {
             let cwd = {
                 let mut core = core.lock().unwrap();
                 if let Some(store) = core.store.as_mut() {
-                    let _ = store.persist_entry(
+                    // @fork-change: preserve-session-history | MODIFY | symbols=Worker::handle_cycle_model | why=Log a model-change row that fails to persist instead of dropping it | ref=issue#64
+                    store.persist_entry_logged(
                         "model_change",
                         json!({ "provider": provider, "modelId": model_id }),
                     );

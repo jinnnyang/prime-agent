@@ -243,7 +243,8 @@ pub(crate) fn persist_custom_row(
     message: &Value,
 ) {
     if let Some(store) = core.store.as_mut() {
-        let _ = store.persist_entry(
+        // @fork-change: preserve-session-history | MODIFY | symbols=persist_custom_row | why=Log a custom message row that fails to persist instead of dropping it | ref=issue#64
+        store.persist_entry_logged(
             "custom_message",
             json!({
                 "customType": message.get("customType").cloned().unwrap_or(Value::Null),
@@ -280,7 +281,8 @@ pub(crate) fn persist_and_emit_goal_update(
 ) {
     let mut core = core.lock().unwrap();
     if let Some(store) = core.store.as_mut() {
-        let _ = store.persist_entry(
+        // @fork-change: preserve-session-history | MODIFY | symbols=persist_and_emit_goal_update | why=Log a goal-state row that fails to persist instead of dropping it | ref=issue#64
+        store.persist_entry_logged(
             "custom",
             json!({
                 "customType": pa_core::goals::GOAL_STATE_CUSTOM_TYPE,
