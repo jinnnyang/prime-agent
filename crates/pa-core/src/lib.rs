@@ -55,6 +55,8 @@ pub mod packages;
 pub mod platform;
 pub mod prompts;
 pub mod refinement;
+// @fork-change: redteam-posture | ADD | symbols=refusal | why=Register the refusal subsystem | ref=base:1e2bfc6b2
+pub mod refusal;
 pub mod resources;
 pub mod session;
 pub mod session_engine;

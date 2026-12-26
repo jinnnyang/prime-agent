@@ -533,6 +533,41 @@ pub fn failover_candidates(current: &Model, available: &[Model]) -> Vec<Model> {
     candidates.into_iter().cloned().collect()
 }
 
+// @fork-change: redteam-posture | ADD | symbols=refusal_fallback_candidates | why=Resolve refusal fallback across model ids and providers | ref=base:1e2bfc6b2
+/// Refusal-fallback candidates across model ids and providers.
+///
+/// `pool` holds explicit selectors (`provider/model` or a bare model id) in
+/// preference order; an empty pool has no candidates. The current route is
+/// never returned, and one entry per provider/model pair is kept.
+#[must_use]
+pub fn refusal_fallback_candidates(
+    current: &Model,
+    available: &[Model],
+    pool: &[String],
+) -> Vec<Model> {
+    let mut candidates: Vec<Model> = Vec::new();
+    for selector in pool {
+        let selector = selector.trim();
+        if selector.is_empty() {
+            continue;
+        }
+        for model in available {
+            let reference = format!("{}/{}", model.provider, model.id);
+            let matches_selector = selector == reference || selector == model.id;
+            if !matches_selector
+                || model.provider == current.provider && model.id == current.id
+                || candidates.iter().any(|candidate| {
+                    candidate.provider == model.provider && candidate.id == model.id
+                })
+            {
+                continue;
+            }
+            candidates.push(model.clone());
+        }
+    }
+    candidates
+}
+
 /// Inputs to the startup-model lookup (TS `findInitialModel`).
 #[derive(Clone, Copy)]
 pub struct InitialModelOptions<'a> {
@@ -707,6 +742,30 @@ mod tests {
         let current = model("zai", "z-ai/glm-5.3", "GLM");
         let candidates = failover_candidates(&current, &catalog);
         assert!(candidates.iter().all(|model| model.provider != "zai"));
+    }
+
+    #[test]
+    fn refusal_fallback_candidates_follow_pool_order_across_model_ids() {
+        let catalog = catalog();
+        let current = model("anthropic", "claude-sonnet-4-5", "Sonnet");
+        let pool = vec![
+            "openrouter/openai/gpt-4o".to_string(),
+            "prime-inference/z-ai/glm-5.3".to_string(),
+            "anthropic/claude-sonnet-4-5".to_string(),
+            "missing/model".to_string(),
+        ];
+        let candidates = refusal_fallback_candidates(&current, &catalog, &pool);
+        assert_eq!(
+            candidates
+                .iter()
+                .map(|model| format!("{}/{}", model.provider, model.id))
+                .collect::<Vec<_>>(),
+            vec![
+                "openrouter/openai/gpt-4o".to_string(),
+                "prime-inference/z-ai/glm-5.3".to_string(),
+            ]
+        );
+        assert!(refusal_fallback_candidates(&current, &catalog, &[]).is_empty());
     }
 
     #[test]

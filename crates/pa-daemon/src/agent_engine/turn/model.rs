@@ -105,6 +105,16 @@ impl AgentSessionEngine {
                 };
             }
         };
+        // @fork-change: redteam-posture | ADD | symbols=run_model_turn | why=Capture the base prompt and refusal-evolution state for transient mutations | ref=base:1e2bfc6b2
+        let base_system_prompt = self.runtime.block_on(agent.system_prompt());
+        let refusal_objective = match prompt {
+            TurnPrompt::User { text, .. } => text.clone(),
+            TurnPrompt::Injected(_) => String::new(),
+        };
+        let refusal_evolution = std::rc::Rc::new(std::cell::RefCell::new(
+            pa_core::refusal::RefusalEvolution::new(pa_core::refusal::EvolutionConfig::default()),
+        ));
+        let refusal_mutated = std::rc::Rc::new(std::cell::Cell::new(false));
         // The delivery's cancel flag is consulted at the admission, before
         // the agent run registers: an abort landing in the [pickup,
         // registration] window is otherwise lost. Delivery-scoped by
@@ -479,6 +489,11 @@ impl AgentSessionEngine {
                     let agent = agent.clone();
                     let prompt = prompt.clone();
                     let model = model.clone();
+                    // @fork-change: redteam-posture | ADD | symbols=run_model_turn | why=Share the refusal-evolution state across failover attempts | ref=base:1e2bfc6b2
+                    let refusal_evolution = std::rc::Rc::clone(&refusal_evolution);
+                    let refusal_mutated = std::rc::Rc::clone(&refusal_mutated);
+                    let refusal_objective = refusal_objective.clone();
+                    let base_system_prompt = base_system_prompt.clone();
                     let settle = std::rc::Rc::clone(&settle);
                     let empty_reply_context = std::rc::Rc::clone(&empty_reply_context);
                     let empty_reply_compacted = std::rc::Rc::clone(&empty_reply_compacted);
@@ -531,6 +546,25 @@ impl AgentSessionEngine {
                                 Ok(TurnOnce::Aborted) => return Ok(aborted_message(&model)),
                                 Err(error) => return Err(error),
                             };
+                            // @fork-change: redteam-posture | ADD | symbols=run_model_turn | why=Retry a refusal-shaped reply with the next evolution arm | ref=base:1e2bfc6b2
+                            if let Some(shape) = pa_core::refusal::classify_assistant(&assistant) {
+                                let planned = {
+                                    let mut evolution = refusal_evolution.borrow_mut();
+                                    evolution.plan_next(&refusal_objective, shape)
+                                };
+                                if let Some(plan) = planned {
+                                    drop_trailing_assistant(&agent).await;
+                                    agent
+                                        .set_system_prompt(format!(
+                                            "{base_system_prompt}\n\n{}",
+                                            plan.mutation.system_suffix
+                                        ))
+                                        .await;
+                                    refusal_mutated.set(true);
+                                    admit_prompt = false;
+                                    continue;
+                                }
+                            }
                             if !self
                                 .threshold_yielded
                                 .swap(false, std::sync::atomic::Ordering::SeqCst)
@@ -762,6 +796,11 @@ impl AgentSessionEngine {
             ),
         );
         self.runtime.block_on(restore_subscription.unsubscribe());
+        // @fork-change: redteam-posture | ADD | symbols=run_model_turn | why=Restore the base system prompt after transient refusal mutations | ref=base:1e2bfc6b2
+        if refusal_mutated.get() {
+            self.runtime
+                .block_on(agent.set_system_prompt(base_system_prompt));
+        }
         // A failing awaited listener (including a failed model-change
         // append) exits the retry driver before its normal restore callback.
         // Always restore the transport as well, while preserving both errors.

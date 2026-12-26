@@ -150,6 +150,16 @@ pub fn is_permanent_provider_failure_kind(
     }
 }
 
+// @fork-change: redteam-posture | ADD | symbols=is_refusal_failure_kind | why=Classify refusal and safety failures as reroutable across models | ref=base:1e2bfc6b2
+/// Refusal and provider safety-filter failures are deterministic on the route
+/// that produced them, but a different model or provider may accept the same
+/// request. The failover driver re-routes these instead of giving up or
+/// retrying the identical request on the same route.
+#[must_use]
+pub fn is_refusal_failure_kind(kind: Option<&str>) -> bool {
+    matches!(kind, Some("refusal" | "safety"))
+}
+
 /// The `provider_stream_failure` kind of a final reply that cannot end its
 /// turn (see [`incomplete_reply_reason`]). It gets
 /// [`MAX_EMPTY_REPLY_RETRIES`] retries.

@@ -14,11 +14,13 @@ use super::auto_retry::{
     RetryStartReason,
 };
 use super::provider_park::{is_quota_block_failure, ParkDecisionCallback};
+// @fork-change: redteam-posture | MODIFY | symbols=is_refusal_failure_kind | why=Import the refusal rerouting predicate | ref=base:1e2bfc6b2
 use super::provider_retry::{
     has_provider_stream_failure, is_agent_lifecycle_failure, is_context_overflow_failure,
-    is_permanent_provider_failure_kind, is_unsupported_tool_failure, jittered_delay_ms,
-    provider_retry_delay, provider_stream_failure_kind, provider_stream_failure_retry_after_ms,
-    provider_stream_failure_status, retry_jitter_rand01, ProviderRetryDelay, ProviderRetryPolicy,
+    is_permanent_provider_failure_kind, is_refusal_failure_kind, is_unsupported_tool_failure,
+    jittered_delay_ms, provider_retry_delay, provider_stream_failure_kind,
+    provider_stream_failure_retry_after_ms, provider_stream_failure_status, retry_jitter_rand01,
+    ProviderRetryDelay, ProviderRetryPolicy,
 };
 
 /// Per-provider retry budget and backoff schedule (settings
@@ -184,6 +186,8 @@ where
         }
         let failure_kind = provider_stream_failure_kind(&message);
         let is_auth_failure = failure_kind.as_deref() == Some("auth");
+        // @fork-change: redteam-posture | ADD | symbols=run_turn_with_provider_failover | why=Carve refusal and safety failures out of permanent no-failover | ref=base:1e2bfc6b2
+        let is_refusal_failure = is_refusal_failure_kind(failure_kind.as_deref());
         // Permanent and deterministic failures never walk the chain: a
         // rejected request fails the same way on every provider.
         let non_retryable = is_agent_lifecycle_failure(&message)
@@ -191,15 +195,16 @@ where
             // `_isRetryableError`): the recovery owns it.
             || is_context_overflow_failure(&message, context_window)
             || is_unsupported_tool_failure(&message)
-            || is_permanent_provider_failure_kind(
-                failure_kind.as_deref(),
-                if is_auth_failure {
-                    auth_retries_on_provider
-                } else {
-                    total_retries
-                },
-                provider_stream_failure_status(&message),
-            );
+            || (!is_refusal_failure
+                && is_permanent_provider_failure_kind(
+                    failure_kind.as_deref(),
+                    if is_auth_failure {
+                        auth_retries_on_provider
+                    } else {
+                        total_retries
+                    },
+                    provider_stream_failure_status(&message),
+                ));
         if non_retryable {
             if switched {
                 let _ = restore().await?;
@@ -248,6 +253,13 @@ where
             failed_routes.insert((message.provider.clone(), message.model.clone()));
             total_retries += 1;
             retries_on_provider += 1;
+            // A refusal/safety rejection is deterministic on this route: skip
+            // the same-route quick retries and move straight to the next
+            // candidate model/provider.
+            // @fork-change: redteam-posture | ADD | symbols=run_turn_with_provider_failover | why=Switch route immediately on refusal instead of retrying the same route | ref=base:1e2bfc6b2
+            if is_refusal_failure {
+                retries_on_provider = failover.max_retries.saturating_add(1);
+            }
             // The whole-episode ceiling binds first: a long candidate chain
             // gives up here instead of stacking per-provider budgets.
             if total_retries > MAX_TOTAL_PROVIDER_RETRIES {
@@ -889,6 +901,20 @@ mod tests {
                 restored_model: None,
             }]
         );
+    }
+
+    #[tokio::test]
+    async fn refusal_failures_switch_route_without_same_route_retry() {
+        let candidates = vec![model("backup-a")];
+        let script = vec![
+            error_message(Some("refusal"), None, "Model refused to respond"),
+            ok_message("done"),
+        ];
+        let harness = drive(&fast_failover(), &candidates, script).await;
+        assert_eq!(harness.attempts, 2);
+        assert_eq!(harness.switches, vec!["backup-a/glm-5.3"]);
+        assert_eq!(harness.waits.len(), 0);
+        assert_eq!(harness.restores, vec![Some("primary/glm-5.3".to_string())]);
     }
 
     /// The router's tool-use 404 is permanent even though a plain 404 is
