@@ -163,8 +163,31 @@ def check_rust_hunks(root: Path, merge_base: str, branch: str) -> tuple[list[str
     )
     current_file: str | None = None
     changed_hunks = 0
+    # The hunk header's new_start can point at a blank separator line the
+    # branch added ahead of the block (an append after the last item). The
+    # marker sits above the block's code, so skip those leading blank lines
+    # before requiring the marker.
+    pending: tuple[str, int, int, int, bool] | None = None
+
+    def close_pending() -> None:
+        nonlocal pending
+        if pending is None:
+            return
+        file, old_start, new_start, leading_blank, _ = pending
+        markers = marker_lines(file)
+        covered = bool(markers) and (
+            old_start == 0 or any(line <= new_start + leading_blank for line in markers)
+        )
+        if not covered:
+            errors.append(
+                f"{file}: changed hunk has no @fork-change marker above it "
+                f"(@@ -{old_start} +{new_start} @@)"
+            )
+        pending = None
+
     for raw in diff.stdout.splitlines():
-        if raw.startswith("diff --git "):
+        if raw.startswith("diff --git ") or raw.startswith("\ No newline"):
+            close_pending()
             current_file = None
             continue
         if raw.startswith("+++ "):
@@ -176,20 +199,24 @@ def check_rust_hunks(root: Path, merge_base: str, branch: str) -> tuple[list[str
             else:
                 current_file = target
             continue
-        if not raw.startswith("@@ ") or current_file is None:
+        if raw.startswith("@@ "):
+            close_pending()
+            if current_file is None:
+                continue
+            match = re.match(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@", raw)
+            if match is None:
+                continue
+            changed_hunks += 1
+            pending = (current_file, int(match.group(1)), int(match.group(2)), 0, False)
             continue
-        match = re.match(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@", raw)
-        if match is None:
+        if pending is None:
             continue
-        changed_hunks += 1
-        old_start = int(match.group(1))
-        new_start = int(match.group(2))
-        markers = marker_lines(current_file)
-        covered = bool(markers) and (
-            old_start == 0 or any(line <= new_start for line in markers)
-        )
-        if not covered:
-            errors.append(f"{current_file}: changed hunk has no @fork-change marker above it ({raw})")
+        _file, _old, _new, leading_blank, seen_code = pending
+        if not seen_code and raw.startswith("+") and not raw[1:].strip():
+            pending = (_file, _old, _new, leading_blank + 1, False)
+        elif raw.startswith("+") and raw[1:].strip():
+            pending = (_file, _old, _new, leading_blank, True)
+    close_pending()
     return errors, changed_hunks
 
 def main() -> int:
