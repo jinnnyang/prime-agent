@@ -257,7 +257,8 @@ pub(super) fn drive_engine_events(
             | EngineEvent::AssistantMessage(message)
             | EngineEvent::ToolResultMessage(message) => {
                 if let Some(store) = core.store.as_mut() {
-                    let _ = store.persist_entry("message", json!({ "message": message }));
+                    // @fork-change: preserve-session-history | MODIFY | symbols=drive_engine_events | why=Log a turn row that fails to persist instead of dropping it | ref=issue#64
+                    store.persist_entry_logged("message", json!({ "message": message }));
                 }
             }
             // The in-flight tool-call set, updated under the same core lock
@@ -274,7 +275,8 @@ pub(super) fn drive_engine_events(
             }
             EngineEvent::CustomMessage(message) => {
                 if let Some(store) = core.store.as_mut() {
-                    let _ = store.persist_entry(
+                    store.persist_entry_logged(
+                        // @fork-change: preserve-session-history | MODIFY | symbols=drive_engine_events | why=Log a turn row that fails to persist instead of dropping it | ref=issue#64
                         "custom_message",
                         json!({
                             "customType": message.get("customType").cloned().unwrap_or(Value::Null),
@@ -290,7 +292,8 @@ pub(super) fn drive_engine_events(
                 // publish the event, never persist it.
                 if let Some(store) = core.store.as_mut().filter(|_| !entry.is_null()) {
                     let persist_started = std::time::Instant::now();
-                    let _ = store.persist_entry("compaction", entry.clone());
+                    // @fork-change: preserve-session-history | MODIFY | symbols=drive_engine_events | why=Log a turn row that fails to persist instead of dropping it | ref=issue#64
+                    store.persist_entry_logged("compaction", entry.clone());
                     pa_core::session_engine::compaction_trace::trace(
                         "emit.compaction_persist",
                         &serde_json::json!({
@@ -302,7 +305,8 @@ pub(super) fn drive_engine_events(
             // The durable mirror of a goal-state change: each row is the new state.
             EngineEvent::GoalUpdate { goal } => {
                 if let Some(store) = core.store.as_mut() {
-                    let _ = store.persist_entry(
+                    store.persist_entry_logged(
+                        // @fork-change: preserve-session-history | MODIFY | symbols=drive_engine_events | why=Log a turn row that fails to persist instead of dropping it | ref=issue#64
                         "custom",
                         json!({
                             "customType": pa_core::goals::GOAL_STATE_CUSTOM_TYPE,
@@ -638,7 +642,8 @@ pub(super) fn drive_engine_events(
                 let outcome = crate::session_commands::custom_message_value(&outcome);
                 if outcome.is_object() {
                     if let Some(store) = core.store.as_mut() {
-                        let _ = store.persist_entry(
+                        store.persist_entry_logged(
+                            // @fork-change: preserve-session-history | MODIFY | symbols=drive_engine_events | why=Log a turn row that fails to persist instead of dropping it | ref=issue#64
                             "custom_message",
                             json!({
                                 "customType": outcome.get("customType").cloned().unwrap_or(Value::Null),

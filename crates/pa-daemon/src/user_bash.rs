@@ -745,7 +745,8 @@ fn record_bash_result(
     if exclude_from_context {
         row["excludeFromContext"] = json!(true);
     }
-    let _ = store.persist_entry("message", json!({ "message": row }));
+    // @fork-change: preserve-session-history | MODIFY | symbols=record_bash_result | why=Log a bash-result message row that fails to persist instead of dropping it | ref=issue#64
+    store.persist_entry_logged("message", json!({ "message": row }));
 }
 
 /// Sanitize one output chunk (TS `strip-ansi` + `sanitizeBinaryOutput` +
