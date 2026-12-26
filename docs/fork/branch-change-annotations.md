@@ -1,6 +1,6 @@
 # Branch change annotations
 
-Feature branches mark every source change with a machine-readable inline comment so a reader can see what changed and why. The integrated `main` tree and release trees carry no such comments. This policy applies from `remove-mandatory-login` onward; the earlier branches `native-windows-runtime`, `self-hosted-catalog`, `docker-support`, `fork-release`, and `isolate-kernel-venv`, plus the in-flight `preserve-session-history` extraction, are not backfilled.
+Feature branches mark every source change with a machine-readable inline comment so a reader can see what changed and why. The integrated `main` tree and release trees carry no such comments. This policy applies from `remove-mandatory-login` onward. The branches extracted before it (`fork-release`, `docker-support`, `self-hosted-catalog`) and `native-windows-runtime` are not backfilled. `isolate-kernel-venv` and `preserve-session-history` are annotated on their branches and pass `check_branch_annotations.py`.
 
 ## Marker format
 
