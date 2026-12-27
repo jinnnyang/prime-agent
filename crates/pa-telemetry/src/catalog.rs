@@ -1264,6 +1264,19 @@ const WEB_SEARCH_PROVIDER_CHANGED: EventRule = EventRule {
     )],
 };
 
+/// The eval command completed: adoption of the redteam posture's
+/// scoreboard. Mode and scale only; nothing about the replies.
+const EVAL_COMPLETED: EventRule = EventRule {
+    name: "eval completed",
+    since: 2,
+    properties: &[
+        ("mode", required(enum_rule(&["smoke", "corpus"], "smoke"))),
+        ("probe_count", optional(count())),
+        ("repeats", optional(count())),
+        ("baseline_used", optional(boolean())),
+    ],
+};
+
 /// Every catalogued event, flattened.
 #[must_use]
 pub fn catalog() -> Vec<&'static EventRule> {
@@ -1273,6 +1286,7 @@ pub fn catalog() -> Vec<&'static EventRule> {
         &AGENT_STARTED,
         &AGENT_RUN_COMPLETED,
         &AGENT_SESSION_ENDED,
+        &EVAL_COMPLETED,
         &AGENT_COMMAND_USED,
         &AUTOCOMPACT_THRESHOLD_CHANGED,
         &ONBOARDING_STAGE,

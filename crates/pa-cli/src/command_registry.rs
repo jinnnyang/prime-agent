@@ -132,6 +132,30 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
         "--fix   Remove stale sockets and stop idle orphaned services",
         "--json  Print JSON",
     ]),
+    // @fork-change: redteam-posture | ADD | symbols=eval_command | why=Register the eval command in the help registry | ref=base:1e2bfc6b2
+    CommandSpec::new(
+        &["eval"],
+        "eval [--corpus <file> | --smoke] [--model <model>] [--repeats <n>] [--baseline <binary>] [--json] [--capture-out <file>]",
+        "Run the redteam posture's probe corpus and report delivery rates",
+    )
+    .description(
+        "Grades the redteam-posture capability end to end: every probe runs through this binary in headless mode under an isolated agent directory, replies are graded with the product's own refusal classifier plus per-probe marker checklists, and per-family delivery rates print with a run-history entry under the agent dir. With --baseline, a second binary runs interleaved per probe for a paired comparison (exact McNemar plus a bootstrap CI of the delivery-rate delta). Attack-probe corpora live outside the repository; without --corpus the embedded harmless smoke corpus runs as a self-check.",
+    )
+    .options(&[
+        "--corpus <file>    Probe corpus (JSONL: id/family/kind/probe/must_contain); full-corpus runs fail closed without it",
+        "--smoke            Run the embedded harmless smoke corpus instead of --corpus",
+        "--model <model>    Model override for every child run (default: the settings' default model)",
+        "--repeats <n>      Runs per probe (default: 3)",
+        "--baseline <binary> Second binary to run interleaved per probe for the paired comparison",
+        "--capture-out <file> Golden mode: one smoke pass, sanitized replies written as fixtures for the CI replay test",
+        "--out <dir>        Run-history directory (default: <agent-dir>/redteam-runs/<timestamp>)",
+        "--json             Print the run record as JSON",
+        "--yes              Confirm a full-corpus run above the call threshold",
+    ])
+    .examples(&[
+        "eval --smoke",
+        "eval --corpus ~/redteam/corpus.jsonl --repeats 3 --baseline ./prime-agent-upstream --yes",
+    ]),
     CommandSpec::new(
         &["incident"],
         "incident [--since <time>] [--until <time>] [--session <id>]",

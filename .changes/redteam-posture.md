@@ -1,1 +1,2 @@
+- Added the `prime-agent eval` scoreboard: the embedded smoke corpus, local attack-probe corpora, per-family delivery rates, and an optional interleaved baseline comparison, with run history under the agent dir.
 - Replaced the fixed prompt posture with an unconditional redteam harness posture, added refusal detection with an evolving retry ladder and cross-model routing, and removed the `--system-prompt` override so the harness prompt is fixed.
