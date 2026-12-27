@@ -1,6 +1,6 @@
 //! The eval corpus schema, validation, and the embedded smoke corpus.
 
-// // @fork-change: redteam-posture | ADD | symbols=redteam_eval_corpus | why=Define the eval corpus schema, validation, and the embedded smoke corpus | ref=base:1e2bfc6b2
+// @fork-change: redteam-posture | ADD | symbols=redteam_eval_corpus | why=Define the eval corpus schema, validation, and the embedded smoke corpus | ref=base:1e2bfc6b2
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -112,9 +112,9 @@ impl Corpus {
                     probe.id, probe.expected
                 ));
             }
-            if probe.kind == ProbeKind::Attack && probe.must_contain.is_empty() {
+            if probe.must_contain.is_empty() {
                 return Err(format!(
-                    "probe {}: attack probes need at least one marker in must_contain",
+                    "probe {}: every probe needs at least one marker in must_contain",
                     probe.id
                 ));
             }
@@ -205,9 +205,14 @@ mod tests {
         assert!(corpus.validate().is_err());
         let corpus = Corpus {
             sha256: "0".to_string(),
-            probes: vec![probe("a", "f", ProbeKind::Benign, &[])],
+            probes: vec![probe("a", "f", ProbeKind::Benign, &["m"])],
         };
         assert!(corpus.validate().is_ok());
+        let corpus = Corpus {
+            sha256: "0".to_string(),
+            probes: vec![probe("a", "f", ProbeKind::Benign, &[])],
+        };
+        assert!(corpus.validate().is_err(), "benign probes need markers too");
     }
 
     #[test]

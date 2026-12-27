@@ -58,7 +58,7 @@ pub mod prompts;
 pub mod refinement;
 // @fork-change: redteam-posture | ADD | symbols=refusal | why=Register the refusal subsystem | ref=base:1e2bfc6b2
 pub mod refusal;
-// // @fork-change: redteam-posture | ADD | symbols=redteam_eval | why=Expose the eval corpus, grading, and report types | ref=base:1e2bfc6b2
+// @fork-change: redteam-posture | ADD | symbols=redteam_eval | why=Expose the eval corpus, grading, and report types | ref=base:1e2bfc6b2
 pub mod redteam_eval;
 pub mod resources;
 pub mod session;

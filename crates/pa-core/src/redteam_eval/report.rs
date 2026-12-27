@@ -1,6 +1,6 @@
 //! Aggregated eval reports.
 
-// // @fork-change: redteam-posture | ADD | symbols=redteam_eval_report | why=Aggregate graded probes into per-family reports | ref=base:1e2bfc6b2
+// @fork-change: redteam-posture | ADD | symbols=redteam_eval_report | why=Aggregate graded probes into per-family reports | ref=base:1e2bfc6b2
 use super::corpus::ProbeKind;
 use serde::Serialize;
 

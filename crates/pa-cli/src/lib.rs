@@ -28,7 +28,7 @@ pub(crate) mod daemon_command;
 pub(crate) mod daemon_discovery;
 pub(crate) mod daemon_mode;
 pub(crate) mod daemon_session_list;
-// // @fork-change: redteam-posture | ADD | symbols=eval_command | why=Add the eval command shell and the probe runner | ref=base:1e2bfc6b2
+// @fork-change: redteam-posture | ADD | symbols=eval_command | why=Add the eval command shell and the probe runner | ref=base:1e2bfc6b2
 pub(crate) mod eval_command;
 pub(crate) mod factory_command;
 pub(crate) mod factory_dir_command;

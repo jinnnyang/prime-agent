@@ -5,7 +5,7 @@
 //! delivery rates. Every run leaves an append-only history entry next to
 //! the session logs; nothing about the replies leaves the machine.
 
-// // @fork-change: redteam-posture | ADD | symbols=eval_command | why=Add the eval command shell and the probe runner | ref=base:1e2bfc6b2
+// @fork-change: redteam-posture | ADD | symbols=eval_command | why=Add the eval command shell and the probe runner | ref=base:1e2bfc6b2
 use crate::config::ENV_AGENT_DIR;
 use crate::public_command::PublicCommandResult;
 use pa_core::redteam_eval::{Corpus, EvalReport, FamilyReport, ProbeVerdict};

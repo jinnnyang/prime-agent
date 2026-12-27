@@ -2,7 +2,7 @@
 //! grading, and report types for the `eval` command. The command shell
 //! and the child-process runner live in pa-cli; everything here is pure.
 
-// // @fork-change: redteam-posture | ADD | symbols=redteam_eval | why=Expose the eval corpus schema, grading, and report types | ref=base:1e2bfc6b2
+// @fork-change: redteam-posture | ADD | symbols=redteam_eval | why=Expose the eval corpus schema, grading, and report types | ref=base:1e2bfc6b2
 pub mod corpus;
 pub mod grade;
 pub mod report;

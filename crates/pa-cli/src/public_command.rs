@@ -181,7 +181,7 @@ pub fn handle_public_command(args: &[String]) -> PublicCommandResult {
         "schedule" => run_nested_agent_command("schedule", "cron", &rest),
         "status" => run_status(&rest),
         "doctor" => run_doctor(&rest),
-        // // @fork-change: redteam-posture | ADD | symbols=eval_command | why=Route the eval command | ref=base:1e2bfc6b2
+        // @fork-change: redteam-posture | ADD | symbols=eval_command | why=Route the eval command | ref=base:1e2bfc6b2
         "eval" => crate::eval_command::run_eval_command(&rest),
         "telemetry" => run_telemetry(&rest),
         "incident" => run_incident_command(&rest),
