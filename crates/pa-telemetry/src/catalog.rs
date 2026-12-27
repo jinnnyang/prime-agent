@@ -568,9 +568,9 @@ const AGENT_RUN_COMPLETED: EventRule = EventRule {
         ("compaction_count", optional(count())),
         ("retry_count", optional(count())),
         ("failover_count", optional(count())),
+        // @fork-change: redteam-posture | ADD | symbols=refusal_telemetry | why=Report refusal-ladder counters on the run event | ref=base:1e2bfc6b2
         ("refusal_retry_count", optional(count())),
         ("refusal_retry_recovered_count", optional(count())),
-        // @fork-change: redteam-posture | ADD | symbols=refusal_telemetry | why=Report refusal-ladder counters on the run event | ref=base:1e2bfc6b2
         (
             "provider_category",
             optional(enum_rule(PROVIDER_CATEGORIES, "custom")),

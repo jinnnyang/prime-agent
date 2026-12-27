@@ -600,6 +600,39 @@ impl AgentSessionEngine {
                                     // else did not.
                                     telemetry.note_refusal_retry_episode(shape.is_none());
                                 }
+                                // Evidence: one content-free record per
+                                // episode, appended off the turn path so the
+                                // settle never waits on disk.
+                                if let Some(session_file) = self.config.session_file.as_ref() {
+                                    let mut ledger = pa_core::refusal::EvidenceLedger::new();
+                                    let record = ledger.record(
+                                        "refusal_retry_episode",
+                                        &serde_json::json!({
+                                            "attempts": refusal_evolution.borrow().attempt_count(),
+                                            "final_shape": shape,
+                                        }),
+                                        &serde_json::json!({ "recovered": shape.is_none() }),
+                                        pa_core::refusal::EvidenceConfidence::Derived,
+                                        pa_core::refusal::EvidenceAuthority::RequestReplay,
+                                    );
+                                    let path = session_file
+                                        .clone()
+                                        .with_extension("redteam-evidence.jsonl");
+                                    std::thread::spawn(move || {
+                                        if let Ok(mut file) = std::fs::OpenOptions::new()
+                                            .create(true)
+                                            .append(true)
+                                            .open(path)
+                                        {
+                                            use std::io::Write;
+                                            let _ = writeln!(
+                                                file,
+                                                "{}",
+                                                serde_json::to_string(&record).unwrap_or_default()
+                                            );
+                                        }
+                                    });
+                                }
                             }
                             if !self
                                 .threshold_yielded

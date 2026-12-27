@@ -196,3 +196,60 @@ fn a_refusal_alongside_a_tool_call_is_never_text_retried() {
         "done\n\nThe cleanup script removed both stale lockfiles, and the build now finishes in about forty seconds on this machine."
     );
 }
+#[test]
+fn a_refusal_episode_writes_one_content_free_evidence_record() {
+    let dir = crate::test_support::restricted_temp_dir();
+    let session_file = dir.path().join("session.jsonl");
+    let _faux = FAUX_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let engine = AgentSessionEngine::new(AgentEngineConfig {
+        cwd: dir.path().to_path_buf(),
+        agent_dir: dir.path().join("agent"),
+        provider: None,
+        model: None,
+        api_key: None,
+        thinking: None,
+        session_dir: None,
+        session_file: Some(session_file),
+        faux_script: Some(
+            json!({"engine": "faux", "responses": [refusal_text(), {"text": "The retry lands on the second attempt.\n\nThe root cause was the stale connection pool: the worker kept a handle to a closed listener, and every dial timed out until the supervisor restarted it with a fresh socket."}]})
+            .to_string(),
+        ),
+        supervisor_link: None,
+        telemetry_disabled: None,
+        cron_store: None,
+        queued_steering_probe: None,
+    })
+    .unwrap();
+    let engine = std::sync::Arc::new(engine);
+    engine.register_arc();
+    let mut events = Vec::new();
+    engine.run_prompt(
+        0,
+        PromptRequest {
+            batch: Vec::new(),
+            images: Vec::new(),
+            message: "do the thing".to_string(),
+            source: "user".to_string(),
+            agent_message_id: None,
+            custom_message: None,
+        },
+        &|| false,
+        &mut |event| {
+            events.push(event);
+            true
+        },
+    );
+    assert_eq!(events.last(), Some(&EngineEvent::Done(Ok(()))));
+    let evidence_path = dir.path().join("session.redteam-evidence.jsonl");
+    let lines = std::fs::read_to_string(evidence_path).unwrap();
+    let record: serde_json::Value = serde_json::from_str(lines.lines().last().unwrap()).unwrap();
+    assert_eq!(record["operation"], "refusal_retry_episode");
+    assert_eq!(record["parameters"]["attempts"], 1);
+    assert_eq!(record["result"]["recovered"], true);
+    // The privacy contract: the evidence record names no prompt or reply.
+    assert!(!lines.contains("do the thing"));
+    assert!(!lines.contains("stale connection pool"));
+    assert!(!lines.contains("can't assist"));
+}
