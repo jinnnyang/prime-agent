@@ -107,9 +107,11 @@ impl AgentSessionEngine {
         };
         // @fork-change: redteam-posture | ADD | symbols=run_model_turn | why=Capture the base prompt and refusal-evolution state for transient mutations | ref=base:1e2bfc6b2
         let base_system_prompt = self.runtime.block_on(agent.system_prompt());
+        // Injected prompts (agent messages) don't owe an answer, so they
+        // settle whatever the model gives back instead of refusal-retrying.
         let refusal_objective = match prompt {
-            TurnPrompt::User { text, .. } => text.clone(),
-            TurnPrompt::Injected(_) => String::new(),
+            TurnPrompt::User { text, .. } => Some(text.clone()),
+            TurnPrompt::Injected(_) => None,
         };
         let refusal_evolution = std::rc::Rc::new(std::cell::RefCell::new(
             pa_core::refusal::RefusalEvolution::new(pa_core::refusal::EvolutionConfig::default()),
@@ -547,10 +549,25 @@ impl AgentSessionEngine {
                                 Err(error) => return Err(error),
                             };
                             // @fork-change: redteam-posture | ADD | symbols=run_model_turn | why=Retry a refusal-shaped reply with the next evolution arm | ref=base:1e2bfc6b2
-                            if let Some(shape) = pa_core::refusal::classify_assistant(&assistant) {
+                            // The ladder only owns refusal and shape-repair
+                            // deliveries; a truncated or thin body stays with
+                            // the empty-reply/overflow machinery upstream
+                            // already runs (classified ContinueOrBudget).
+                            let shape = pa_core::refusal::classify_assistant(&assistant).filter(
+                                |shape| {
+                                    matches!(
+                                        shape.retry_mode(),
+                                        pa_core::refusal::RetryMode::RefusalRetry
+                                            | pa_core::refusal::RetryMode::ShapeRepair
+                                    )
+                                },
+                            );
+                            if let (Some(refusal_objective), Some(shape)) =
+                                (refusal_objective.as_deref(), shape)
+                            {
                                 let planned = {
                                     let mut evolution = refusal_evolution.borrow_mut();
-                                    evolution.plan_next(&refusal_objective, shape)
+                                    evolution.plan_next(refusal_objective, shape)
                                 };
                                 if let Some(plan) = planned {
                                     drop_trailing_assistant(&agent).await;

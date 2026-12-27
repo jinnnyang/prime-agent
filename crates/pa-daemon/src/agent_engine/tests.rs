@@ -17,6 +17,7 @@ mod live_auth;
 mod mcp_settings;
 mod model_resolution;
 mod quota_park;
+mod refusal_retry;
 mod reload;
 mod rlm_children;
 mod saved_context;
