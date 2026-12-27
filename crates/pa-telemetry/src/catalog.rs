@@ -568,6 +568,9 @@ const AGENT_RUN_COMPLETED: EventRule = EventRule {
         ("compaction_count", optional(count())),
         ("retry_count", optional(count())),
         ("failover_count", optional(count())),
+        ("refusal_retry_count", optional(count())),
+        ("refusal_retry_recovered_count", optional(count())),
+        // @fork-change: redteam-posture | ADD | symbols=refusal_telemetry | why=Report refusal-ladder counters on the run event | ref=base:1e2bfc6b2
         (
             "provider_category",
             optional(enum_rule(PROVIDER_CATEGORIES, "custom")),
@@ -683,6 +686,10 @@ const AGENT_SESSION_ENDED: EventRule = EventRule {
         // The folded per-session counters:
         ("retry_count", optional(count())),
         ("failover_count", optional(count())),
+        // The redteam-posture refusal ladder (counters only, no content).
+        ("refusal_retry_count", optional(count())),
+        ("refusal_retry_recovered_count", optional(count())),
+        // @fork-change: redteam-posture | ADD | symbols=refusal_telemetry | why=Report refusal-ladder counters on the session event | ref=base:1e2bfc6b2
         ("model_error_count", optional(count())),
         ("skill_use_count", optional(count())),
         ("mcp_connector_use_count", optional(count())),

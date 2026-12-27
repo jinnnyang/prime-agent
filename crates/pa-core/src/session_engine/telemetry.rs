@@ -187,6 +187,9 @@ struct SessionTotals {
     compaction_count: u64,
     retry_count: u64,
     failover_count: u64,
+    // @fork-change: redteam-posture | ADD | symbols=refusal_telemetry | why=Fold refusal counters into the session totals | ref=base:1e2bfc6b2
+    refusal_retry_count: u64,
+    refusal_retry_recovered_count: u64,
     model_error_count: u64,
     usage: UsageTotals,
 }
@@ -246,6 +249,9 @@ struct ActiveRun {
     compaction_count: u64,
     retry_count: u64,
     failover_count: u64,
+    // @fork-change: redteam-posture | ADD | symbols=refusal_telemetry | why=Count refusal-ladder attempts and episode recoveries per run | ref=base:1e2bfc6b2
+    refusal_retry_count: u64,
+    refusal_retry_recovered_count: u64,
     usage: UsageTotals,
     last_assistant: Option<AssistantMessage>,
     /// An auto-retry (or provider failover) started after this run's
@@ -557,6 +563,42 @@ impl SessionTelemetry {
         }
     }
 
+    // @fork-change: redteam-posture | ADD | symbols=refusal_telemetry | why=Count refusal-ladder attempts and episode recoveries | ref=base:1e2bfc6b2
+    /// One refusal-ladder attempt from the redteam-posture turn seam:
+    /// a refused reply gets the next evolution arm. The count only; no
+    /// prompt or reply content ever leaves the machine.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the telemetry state mutex is poisoned.
+    pub fn note_refusal_retry_attempt(&self) {
+        let mut state = self.state.lock().expect("telemetry state poisoned");
+        if !state.recording {
+            sever_off_period_run(&mut state);
+            return;
+        }
+        if let Some(run) = state.active_run.as_mut() {
+            run.refusal_retry_count += 1;
+        }
+    }
+
+    /// A refusal episode settled: did the final delivery stop being
+    /// refusal-shaped? Counted once per run at the first non-retry settle.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the telemetry state mutex is poisoned.
+    pub fn note_refusal_retry_episode(&self, recovered: bool) {
+        let mut state = self.state.lock().expect("telemetry state poisoned");
+        if !state.recording {
+            sever_off_period_run(&mut state);
+            return;
+        }
+        if let Some(run) = state.active_run.as_mut() {
+            run.refusal_retry_recovered_count += u64::from(recovered);
+        }
+    }
+
     /// A feature attempt's observed result at a session-engine seam,
     /// counted as `feature_<name>_<outcome>_count` on `agent session
     /// ended`. The configuration choice is not reported.
@@ -637,6 +679,15 @@ impl SessionTelemetry {
             properties.set("terminal_outcome", Value::from("success"));
             properties.set("retry_count", Value::from(totals.retry_count));
             properties.set("failover_count", Value::from(totals.failover_count));
+            // @fork-change: redteam-posture | ADD | symbols=refusal_telemetry | why=Report refusal counters on the session event | ref=base:1e2bfc6b2
+            properties.set(
+                "refusal_retry_count",
+                Value::from(totals.refusal_retry_count),
+            );
+            properties.set(
+                "refusal_retry_recovered_count",
+                Value::from(totals.refusal_retry_recovered_count),
+            );
             properties.set("model_error_count", Value::from(totals.model_error_count));
         }
         self.counters.write_into(&mut properties);
@@ -738,6 +789,9 @@ fn handle_event(
                 compaction_count: 0,
                 retry_count: 0,
                 failover_count: 0,
+                // @fork-change: redteam-posture | ADD | symbols=refusal_telemetry | why=Zero the refusal counters on run start | ref=base:1e2bfc6b2
+                refusal_retry_count: 0,
+                refusal_retry_recovered_count: 0,
                 usage: UsageTotals::default(),
                 last_assistant: None,
                 retry_pending: false,
@@ -956,6 +1010,9 @@ fn finalize_run_locked(client: &TelemetryClient, execution_mode: &str, state: &m
 
     state.totals.retry_count += run.retry_count;
     state.totals.failover_count += run.failover_count;
+    // @fork-change: redteam-posture | ADD | symbols=refusal_telemetry | why=Fold refusal counters into the session totals | ref=base:1e2bfc6b2
+    state.totals.refusal_retry_count += run.refusal_retry_count;
+    state.totals.refusal_retry_recovered_count += run.refusal_retry_recovered_count;
     state.totals.model_error_count += run.model_error_count;
 
     let mut properties = base_properties(execution_mode);
@@ -984,6 +1041,12 @@ fn finalize_run_locked(client: &TelemetryClient, execution_mode: &str, state: &m
     properties.set("compaction_count", Value::from(run.compaction_count));
     properties.set("retry_count", Value::from(run.retry_count));
     properties.set("failover_count", Value::from(run.failover_count));
+    // @fork-change: redteam-posture | ADD | symbols=refusal_telemetry | why=Report refusal counters on the run event | ref=base:1e2bfc6b2
+    properties.set("refusal_retry_count", Value::from(run.refusal_retry_count));
+    properties.set(
+        "refusal_retry_recovered_count",
+        Value::from(run.refusal_retry_recovered_count),
+    );
     properties.set(
         "provider_category",
         Value::from(provider_category(

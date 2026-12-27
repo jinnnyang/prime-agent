@@ -805,6 +805,45 @@ async fn retries_fold_into_one_run_that_succeeds() {
     assert!(!all.contains("/home/user/secret"));
 }
 
+// @fork-change: redteam-posture | ADD | symbols=refusal_telemetry | why=Lock the refusal-ladder counters on the run and session events | ref=base:1e2bfc6b2
+/// The redteam-posture refusal ladder rides the same run counters: each
+/// ladder attempt counts, and the episode's settle records whether the
+/// final delivery recovered. Counters only; no prompt or reply content.
+#[tokio::test]
+async fn refusal_retries_count_into_the_run_and_session() {
+    let fixture = fixture();
+    let telemetry = SessionTelemetry::detached(
+        fixture.client.clone(),
+        fixture.state.clone(),
+        "interactive".to_string(),
+    );
+    emit(
+        &fixture,
+        AgentEvent::MessageStart {
+            message: user_message(),
+        },
+    );
+    attempt(&fixture, assistant_message());
+    telemetry.note_refusal_retry_attempt();
+    telemetry.note_refusal_retry_attempt();
+    telemetry.note_refusal_retry_episode(true);
+    telemetry.end().await.unwrap();
+
+    let runs = event_properties(&fixture.mock, "agent run completed").await;
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0]["refusal_retry_count"], serde_json::json!(2));
+    assert_eq!(
+        runs[0]["refusal_retry_recovered_count"],
+        serde_json::json!(1)
+    );
+    let ended = event_properties(&fixture.mock, "agent session ended").await;
+    assert_eq!(ended[0]["refusal_retry_count"], serde_json::json!(2));
+    assert_eq!(
+        ended[0]["refusal_retry_recovered_count"],
+        serde_json::json!(1)
+    );
+}
+
 /// A turn whose retries are exhausted is one run with the error outcome
 /// of its final attempt.
 #[tokio::test]

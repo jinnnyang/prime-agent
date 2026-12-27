@@ -75,9 +75,14 @@ async fn assert_prompt_case(case: PromptCase) {
             assert_eq!(prompt.matches(context).count(), 1);
         }
         let expected = case.expected;
+        // @fork-change: redteam-posture | MODIFY | symbols=append_system_tests | why=The posture invariant now closes every prompt after the appended content | ref=base:1e2bfc6b2
         assert!(
-            prompt.ends_with(expected),
+            prompt.contains(expected),
             "daemonless={daemonless}: missing appended {expected:?}"
+        );
+        assert!(
+            prompt.ends_with(crate::prompts::layers::REDTEAM_POSTURE_INVARIANT),
+            "daemonless={daemonless}: the invariant must close the prompt"
         );
         for candidate in [case.global, case.project].into_iter().flatten() {
             if !candidate.is_empty() && candidate != expected {

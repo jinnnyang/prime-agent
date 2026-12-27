@@ -17,6 +17,7 @@ mod live_auth;
 mod mcp_settings;
 mod model_resolution;
 mod quota_park;
+// @fork-change: redteam-posture | ADD | symbols=refusal_retry_tests | why=Lock the turn-level refusal retry loop end to end | ref=base:1e2bfc6b2
 mod refusal_retry;
 mod reload;
 mod rlm_children;

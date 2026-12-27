@@ -117,6 +117,10 @@ impl AgentSessionEngine {
             pa_core::refusal::RefusalEvolution::new(pa_core::refusal::EvolutionConfig::default()),
         ));
         let refusal_mutated = std::rc::Rc::new(std::cell::Cell::new(false));
+        // @fork-change: redteam-posture | ADD | symbols=run_model_turn | why=Note each refusal episode once for telemetry | ref=base:1e2bfc6b2
+        // A refusal episode's outcome notes once per run: the first settle
+        // after a retry records whether the final delivery recovered.
+        let refusal_episode_noted = std::rc::Rc::new(std::cell::Cell::new(false));
         // The delivery's cancel flag is consulted at the admission, before
         // the agent run registers: an abort landing in the [pickup,
         // registration] window is otherwise lost. Delivery-scoped by
@@ -495,6 +499,8 @@ impl AgentSessionEngine {
                     let refusal_evolution = std::rc::Rc::clone(&refusal_evolution);
                     let refusal_mutated = std::rc::Rc::clone(&refusal_mutated);
                     let refusal_objective = refusal_objective.clone();
+                    let telemetry = telemetry.clone();
+                    let refusal_episode_noted = std::rc::Rc::clone(&refusal_episode_noted);
                     let base_system_prompt = base_system_prompt.clone();
                     let settle = std::rc::Rc::clone(&settle);
                     let empty_reply_context = std::rc::Rc::clone(&empty_reply_context);
@@ -578,8 +584,21 @@ impl AgentSessionEngine {
                                         ))
                                         .await;
                                     refusal_mutated.set(true);
+                                    if let Some(telemetry) = &telemetry {
+                                        // One ladder attempt, one counter.
+                                        telemetry.note_refusal_retry_attempt();
+                                    }
                                     admit_prompt = false;
                                     continue;
+                                }
+                            }
+                            // @fork-change: redteam-posture | ADD | symbols=run_model_turn | why=Note the refusal episode outcome for telemetry | ref=base:1e2bfc6b2
+                            if refusal_mutated.get() && !refusal_episode_noted.replace(true) {
+                                if let Some(telemetry) = &telemetry {
+                                    // The episode settles here: a None shape
+                                    // (delivered text) recovered, anything
+                                    // else did not.
+                                    telemetry.note_refusal_retry_episode(shape.is_none());
                                 }
                             }
                             if !self
