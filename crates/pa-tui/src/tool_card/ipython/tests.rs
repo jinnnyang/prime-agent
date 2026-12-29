@@ -449,6 +449,31 @@ fn background_shell_duration_label_and_exit() {
     assert!(text.contains("\u{2717}"), "got: {text}");
 }
 
+// @fork-change: native-windows-runtime | ADD | symbols=pwsh_background_shell_duration_label_and_exit | why=Cover pwsh background handle rendering in the TUI cell card | ref=base:1e2bfc6b2
+#[test]
+fn pwsh_background_shell_duration_label_and_exit() {
+    let code = "h = pwsh('Get-Date')";
+    let details = json!({
+        "status": "ok",
+        "durationMs": 12,
+        "result": "<PwshHandle pid=421 running command='Get-Date'>",
+    });
+    let card = cell_card(code, details, false, false);
+    let lines = render_card(&card, Detail::Overview);
+    let text = text_of(&lines[0]);
+    assert!(text.contains("cell 12ms"), "got: {text}");
+    let details = json!({
+        "status": "ok",
+        "durationMs": 12,
+        "result": "<PwshHandle pid=421 exit_code=1 command='Get-Date'>",
+    });
+    let card2 = cell_card(code, details, false, false);
+    let lines = render_card(&card2, Detail::Overview);
+    let text = text_of(&lines[0]);
+    assert!(text.contains("exit 1"), "got: {text}");
+    assert!(text.contains("\u{2717}"), "got: {text}");
+}
+
 #[test]
 fn aborted_cell_never_renders_done_from_a_stale_exit_code() {
     // The settle shape: a straggler's kept partial carries a background

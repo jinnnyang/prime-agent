@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=cursor | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 //! # Cursor
 //!
 //! The `cursor` module provides functionality to work with the terminal cursor.

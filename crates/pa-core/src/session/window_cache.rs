@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=window_cache | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 //! Disposable, generation-certified session window snapshots.
 use super::window::{WindowReadStats, WindowStats};
 use serde::{Deserialize, Serialize};

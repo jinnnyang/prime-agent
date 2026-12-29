@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=resolve_config_value | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 //! Resolve config values: `!command` (successful results are cached),
 //! env var, or literal.
 

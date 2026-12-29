@@ -303,13 +303,14 @@ fn push_statement(out: &mut Vec<String>, current: &mut String) {
     current.clear();
 }
 
+// @fork-change: native-windows-runtime | MODIFY | symbols=is_probe_statement | why=Count pwsh peek commands as polling alongside bash | ref=base:1e2bfc6b2
 /// One statement that only probes liveness or output: an inbox read, a
 /// `.done()` / `.running` / `.poll()` / `.tail(` check, an in-code sleep,
-/// or a `bash(...)` call whose command only peeks at processes. The
-/// Python-level markers must appear in executed code — never inside a
-/// string literal or comment — and the shell peeks only inside a real
-/// `bash(...)` call's command text, so `time.sleep(` in replacement text
-/// or `ps` in a path reads as the work it is.
+/// or a `bash(...)` / `pwsh(...)` call whose command only peeks at
+/// processes. The Python-level markers must appear in executed code — never
+/// inside a string literal or comment — and the shell peeks only inside a
+/// real shell call's command text, so `time.sleep(` in replacement text or
+/// `ps` in a path reads as the work it is.
 fn is_probe_statement(statement: &str) -> bool {
     const CODE_MARKERS: [&str; 7] = [
         "rlm.inbox.read(",
@@ -366,27 +367,36 @@ fn blank_literals_and_comments(statement: &str) -> String {
     out
 }
 
-/// The string-literal arguments of the `bash(...)` calls in one
-/// statement: the only place a shell peek (`ps`, `pgrep`, `ls /proc`)
-/// counts as polling, since that text IS the command the shell runs.
+// @fork-change: native-windows-runtime | MODIFY | symbols=bash_command_literals | why=Read shell peek literals from both bash and pwsh calls | ref=base:1e2bfc6b2
+/// The string-literal arguments of the `bash(...)` and `pwsh(...)` calls
+/// in one statement: the only place a shell peek (`ps`, `pgrep`,
+/// `ls /proc`) counts as polling, since that text IS the command the shell
+/// runs.
 fn bash_command_literals(statement: &str) -> Vec<String> {
     let mut commands = Vec::new();
     let bytes = statement.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        if statement.is_char_boundary(i)
-            && statement[i..].starts_with("bash")
-            && statement[i + 4..].starts_with('(')
+        if !statement.is_char_boundary(i) {
+            i += 1;
+            continue;
+        }
+        if let Some(name) = ["bash", "pwsh"]
+            .into_iter()
+            .find(|name| statement[i..].starts_with(name))
         {
-            // Only the call's own identifier: `xbash(` is not `bash(`.
-            let before_is_word = i > 0
-                && statement[..i]
-                    .chars()
-                    .next_back()
-                    .is_some_and(|c| c.is_alphanumeric() || c == '_');
-            if !before_is_word {
-                i = collect_bash_argument_literals(statement, i + 4, &mut commands);
-                continue;
+            let open = i + name.len();
+            if statement[open..].starts_with('(') {
+                // Only the call's own identifier: `xbash(` is not `bash(`.
+                let before_is_word = i > 0
+                    && statement[..i]
+                        .chars()
+                        .next_back()
+                        .is_some_and(|c| c.is_alphanumeric() || c == '_');
+                if !before_is_word {
+                    i = collect_bash_argument_literals(statement, open, &mut commands);
+                    continue;
+                }
             }
         }
         i += 1;
@@ -609,6 +619,9 @@ mod tests {
         assert!(is_polling_cell("h.tail(10)", true));
         assert!(is_polling_cell("r = await bash('ps aux')", true));
         assert!(is_polling_cell("r = await bash('pgrep cargo')", true));
+        // @fork-change: native-windows-runtime | ADD | symbols=is_polling_cell_classifies_the_probe_families | why=Cover pwsh calls in polling-cell classification | ref=base:1e2bfc6b2
+        assert!(is_polling_cell("r = await pwsh('ps')", true));
+        assert!(!is_polling_cell("r = await pwsh('Get-ChildItem')", true));
     }
 
     #[test]

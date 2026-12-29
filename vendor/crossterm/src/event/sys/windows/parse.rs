@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=parse | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 use crossterm_winapi::{ControlKeyState, EventFlags, KeyEventRecord, ScreenBuffer};
 use winapi::um::{
     wincon::{

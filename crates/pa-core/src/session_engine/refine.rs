@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=refine | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 //! Session-level /refine: message builders, history merge, and the
 //! plan -> re-read -> apply -> persist flow.
 

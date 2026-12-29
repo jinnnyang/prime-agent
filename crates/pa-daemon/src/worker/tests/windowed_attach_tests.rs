@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=windowed_attach_tests | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 use super::*;
 
 fn session_dir() -> std::path::PathBuf {

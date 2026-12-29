@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from .bash import BashHandle, BashResult, BashSnapshot, bash, persistent_shells, _set_completion_notices_wired
+from .pwsh import PwshHandle, PwshResult, PwshSnapshot, pwsh
 from .factory import (
     FACTORY_HELP,
     FactoryEmitError,
@@ -1338,6 +1339,9 @@ sys.modules[__name__].__class__ = _NotCallableModule
 __all__ = [
     "BashHandle",
     "BashResult",
+    "PwshHandle",
+    "PwshResult",
+    "PwshSnapshot",
     "HarnessEntry",
     "HarnessScope",
     "HarnessState",
@@ -1369,6 +1373,7 @@ __all__ = [
     "list_subagents",
     "persistent_shells",
     "progress_note",
+    "pwsh",
     "rename",
     "rlm",
     "spawn",

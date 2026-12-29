@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=page_walk_tests | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 //! The transcript page reads only its window: a step counter pins its cost, and a
 //! full-branch reference (the pre-index walk) pins its rows.
 

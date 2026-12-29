@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=session_open_error | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 //! Descriptive session-open failures (operator-directed product improvement): when a session
 //! refuses to open because another holder owns it, the error names the holder and suggests what to
 //! do next. The TS refusal (`SessionAlreadyActiveError`) stops at the holder id; the Rust client

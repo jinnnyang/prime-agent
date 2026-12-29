@@ -217,6 +217,7 @@ fn row_text(line: &[Span]) -> String {
 
 /// Slice plain text by visible column (the text counterpart of
 /// [`crate::width::slice_line_by_column`]).
+// @fork-change: native-windows-runtime | MODIFY | symbols=slice_text_by_column | why=Keep a wide glyph crossed by the selection end boundary so copied text matches its highlight | ref=base:1e2bfc6b2
 fn slice_text_by_column(text: &str, start: usize, length: usize) -> String {
     use unicode_segmentation::UnicodeSegmentation;
     let mut out = String::new();
@@ -224,7 +225,7 @@ fn slice_text_by_column(text: &str, start: usize, length: usize) -> String {
     let mut col = 0usize;
     for g in text.graphemes(true) {
         let width = grapheme_width(g);
-        if col >= start && col + width <= end {
+        if col >= start && col < end {
             out.push_str(g);
         }
         col += width;
@@ -1528,6 +1529,14 @@ mod tests {
         assert_eq!(slice_text_by_column("abcdef", 2, 3), "cde");
         assert_eq!(slice_text_by_column("abcdef", 4, 10), "ef");
         assert_eq!(slice_text_by_column("abcdef", 0, 0), "");
+    }
+
+    // @fork-change: native-windows-runtime | ADD | symbols=slice_text_by_column_keeps_a_wide_glyph_crossed_by_the_end_boundary | why=Pin the wide-glyph selection boundary regression where a copied Chinese tail lost its last character | ref=base:1e2bfc6b2
+    #[test]
+    fn slice_text_by_column_keeps_a_wide_glyph_crossed_by_the_end_boundary() {
+        let phrase = "正文中间的零宽字符";
+        assert_eq!(slice_text_by_column(phrase, 0, 17), phrase);
+        assert_eq!(slice_text_by_column(phrase, 0, 16), "正文中间的零宽字");
     }
 
     #[test]

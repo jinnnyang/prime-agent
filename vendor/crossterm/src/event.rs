@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=event | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 //! # Event
 //!
 //! The `event` module provides the functionality to read keyboard, mouse and terminal resize events.

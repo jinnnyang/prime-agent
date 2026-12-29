@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=file_id | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 //! The file's stable volume/file-id identity (the Windows `dev:ino`): a
 //! rename keeps it, an append keeps it, a replaced file gets a fresh one —
 //! exactly the inode semantics the incident-notice rotation detection (and

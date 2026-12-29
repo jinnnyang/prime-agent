@@ -479,8 +479,9 @@ class BashSnapshot:
     def directive(self) -> str:
         """The model-facing note for this snapshot: elapsed, result time,
         and the end-the-turn directive, in the stderr note's exact wording."""
+        label = getattr(self.handle, "_label", "bash")
         return (
-            f"bash: still running after {self.duration:g}s "
+            f"{label}: still running after {self.duration:g}s "
             f"(pid {self.handle._pid}, snapshot at "
             f"{self.result_time.strftime('%Y-%m-%dT%H:%M:%SZ')}). {_DEGRADE_DIRECTIVE}"
         )
@@ -551,6 +552,9 @@ class BashHandle:
     handle; later awaits only wait and cancelling them leaves it running.
     """
 
+    # Snapshot directive prefix and error-message label; subclasses override.
+    _label = "bash"
+
     def __init__(self, command: str) -> None:
         self.command = command
         self._activity_id = secrets.token_hex(16)
@@ -620,11 +624,12 @@ class BashHandle:
             )
         else:
             # Windows lacks a foreground-status channel, so its exit drain stays best-effort.
-            script = _with_prefix(command)
             self._job = _winjob.create_job()
             if self._job is None:
                 # Nothing spawned yet, so nothing can leak: refuse to start.
-                raise RuntimeError("bash(): Windows job containment could not be established")
+                raise RuntimeError(
+                    f"{self._label}(): Windows job containment could not be established"
+                )
         try:
             self._proc: subprocess.Popen[bytes] | _winjob.JobProcess
             if _IS_POSIX:
@@ -639,7 +644,7 @@ class BashHandle:
                 )
             else:
                 self._proc = _winjob.spawn_in_job(
-                    self._job, [_shell(), "-c", script], cwd=os.getcwd(), env=_child_env()
+                    self._job, self._windows_spawn_argv(), cwd=os.getcwd(), env=_child_env()
                 )
         except BaseException:
             for fd in (self._status_read, self._wake_read, self._wake_write):
@@ -648,6 +653,7 @@ class BashHandle:
             if self._job is not None:
                 job, self._job = self._job, None
                 _winjob.close(job)
+            self._cleanup_spawn_artifacts()
             raise
         finally:
             if status_write >= 0:
@@ -663,7 +669,7 @@ class BashHandle:
             # not let the command run (the host reaper would never see it).
             self._abort_spawn()
             raise RuntimeError(
-                "bash(): orphan-journal enrollment failed (journal configured but the "
+                f"{self._label}(): orphan-journal enrollment failed (journal configured but the "
                 "pid could not be recorded); the spawned process was killed"
             )
         if _IS_POSIX:
@@ -680,7 +686,9 @@ class BashHandle:
             # child: fail closed via the assigned job.
             if not cast("_winjob.JobProcess", self._proc).resume():
                 self._abort_spawn()
-                raise RuntimeError("bash(): Windows job containment could not be established")
+                raise RuntimeError(
+                    f"{self._label}(): Windows job containment could not be established"
+                )
         threading.Thread(target=self._pump, daemon=True).start()
         threading.Thread(target=self._report, daemon=True).start()
         threading.Thread(target=self._watch, daemon=True).start()
@@ -919,12 +927,15 @@ class BashHandle:
                     callback()
             else:
                 self._finalize(exit_code)
-        with self._kill_lock:
-            delivered = self._reap_group()
-            self._reaped = True
-            if not _IS_POSIX:
-                # Reaped: pid fallbacks are gone, so the handle may finally close.
-                cast("_winjob.JobProcess", self._proc).close()
+        try:
+            with self._kill_lock:
+                delivered = self._reap_group()
+                self._reaped = True
+                if not _IS_POSIX:
+                    # Reaped: pid fallbacks are gone, so the handle may finally close.
+                    cast("_winjob.JobProcess", self._proc).close()
+        finally:
+            self._cleanup_spawn_artifacts()
         with self._callback_lock:
             callback, self._reap_callback = self._reap_callback, None
         if callback is not None:
@@ -1154,7 +1165,7 @@ class BashHandle:
                 self._arm_consumed_notice(command)
             else:
                 sys.stderr.write(
-                    f"Background bash completion follow-up for pid {self._pid} was not accepted. "
+                    f"Background {self._label} completion follow-up for pid {self._pid} was not accepted. "
                     "Inspect the saved handle with poll(), output(), or tail().\n"
                 )
         except (OSError, RuntimeError):
@@ -1298,6 +1309,13 @@ class BashHandle:
             await asyncio.sleep(0.02)
         return True
 
+    def _windows_spawn_argv(self) -> list[str]:
+        """argv for the job-contained Windows spawn; subclasses may wrap the command."""
+        return [_shell(), "-c", _with_prefix(self.command)]
+
+    def _cleanup_spawn_artifacts(self) -> None:
+        """Drop per-spawn files after a failed spawn, an abort, or the reap (default: none)."""
+
     def _abort_spawn(self) -> None:
         # Enrollment or containment failed before the gate opened (POSIX) or
         # while the child is still suspended, before resume (Windows): kill
@@ -1344,6 +1362,7 @@ class BashHandle:
             _activity_handles.pop(self._activity_id, None)
         if delivered:
             _record_journal(self._pid, active=False)
+        self._cleanup_spawn_artifacts()
 
     # Awaiters of THIS handle, anywhere in the session: a later cell can
     # await a handle an earlier cell created, and the completion notice must
@@ -1476,11 +1495,12 @@ class BashHandle:
         # Reviving a handle would resurrect a stale pid and raw fd numbers: dill
         # restores the pickled pipe by reopening its fd number in the new kernel
         # (and closing it), so a snapshot must never persist a live handle.
-        raise TypeError("cannot pickle 'BashHandle' object: live process handle")
+        name = type(self).__name__
+        raise TypeError(f"cannot pickle '{name}' object: live process handle")
 
     def __repr__(self) -> str:
         state = f"exit_code={self._result.exit_code}" if self._result else "running"
-        return f"<BashHandle pid={self._pid} {state} command={self.command!r}>"
+        return f"<{type(self).__name__} pid={self._pid} {state} command={self.command!r}>"
 
 
 class _OutputFile:

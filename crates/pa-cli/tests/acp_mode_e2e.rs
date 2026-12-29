@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=acp_mode_e2e | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 // large_futures: stack futures on hot paths by design. too_many_lines:
 // style gate only. Casts: 64-bit targets; narrowing sits at bounded
 // OS/protocol boundaries.

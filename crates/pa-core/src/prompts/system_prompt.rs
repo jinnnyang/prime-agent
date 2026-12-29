@@ -133,6 +133,10 @@ pub fn build_system_prompt(options: &BuildSystemPromptOptions) -> String {
 #[must_use]
 pub fn system_prompt_breakdown(options: &BuildSystemPromptOptions) -> SystemPromptBreakdown {
     let mut segments: Vec<PromptSegment> = Vec::new();
+    // @fork-change: native-windows-runtime | MODIFY | symbols=system_prompt_breakdown | why=Hoist the tool and ipython checks above the static chain for the pwsh gate | ref=base:1e2bfc6b2
+    let tools = &options.selected_tools;
+    let has_ipython = tools.contains(&pa_types::ai::PYTHON_TOOL_NAME);
+    let has_file_access = has_ipython || tools.contains(&"bash");
 
     // The static prefix: the user's replacement prompt, or the layered files.
     match options.resources.system_prompt.as_deref() {
@@ -166,6 +170,16 @@ pub fn system_prompt_breakdown(options: &BuildSystemPromptOptions) -> SystemProm
                     extras.to_string(),
                 ));
             }
+            // @fork-change: native-windows-runtime | ADD | symbols=system_prompt_breakdown | why=Append the Windows pwsh layer after model additions when Python runs on Windows | ref=base:1e2bfc6b2
+            // Last static segment, after the model-specific additions: on
+            // Windows the pwsh tool description follows every bash mention.
+            if cfg!(windows) && has_ipython {
+                segments.push(PromptSegment::static_segment(
+                    "windows-pwsh",
+                    layers::layer_source("windows-pwsh").unwrap_or_default(),
+                    layers::WINDOWS_PWSH_LAYER.trim().to_string(),
+                ));
+            }
         }
     }
     let cached_prefix_len = segments
@@ -177,10 +191,8 @@ pub fn system_prompt_breakdown(options: &BuildSystemPromptOptions) -> SystemProm
     // The dynamic tail, in fixed order: packages -> project context ->
     // skills inventory -> MCP servers -> environment -> session role ->
     // additional guidance -> appended prompt.
-    let tools = &options.selected_tools;
-    let has_ipython = tools.contains(&pa_types::ai::PYTHON_TOOL_NAME);
-    let has_file_access = has_ipython || tools.contains(&"bash");
 
+    // @fork-change: native-windows-runtime | DELETE | symbols=system_prompt_breakdown | why=The moved tool and ipython checks now live above the static chain | ref=base:1e2bfc6b2
     segments.push(PromptSegment::dynamic_segment(
         "packages",
         "kernel bootstrap defaults",
@@ -574,20 +586,29 @@ mod tests {
             .iter()
             .map(|segment| segment.name)
             .collect();
-        assert_eq!(
-            names[..4],
-            ["core", "usage", "opinionated", "packages"],
-            "core/usage/opinionated layers, then the dynamic tail"
+        // @fork-change: native-windows-runtime | MODIFY | symbols=default_prompt_is_layered_with_static_prefix_first | why=Expect the Windows pwsh layer in the static prefix on Windows | ref=base:1e2bfc6b2
+        let mut expected_static: Vec<&str> = vec!["core", "usage", "opinionated"];
+        #[cfg_attr(not(windows), allow(unused_mut))]
+        let mut expected_prefix = format!(
+            "{}\n\n{}\n\n{}",
+            layers::CORE_LAYER.trim(),
+            layers::USAGE_LAYER.trim(),
+            layers::OPINIONATED_LAYER.trim()
         );
+        #[cfg(windows)]
+        {
+            expected_static.push("windows-pwsh");
+            expected_prefix.push_str("\n\n");
+            expected_prefix.push_str(layers::WINDOWS_PWSH_LAYER.trim());
+        }
+        expected_static.push("packages");
+        let static_count = expected_static.len();
         assert_eq!(
-            &prompt[..breakdown.cached_prefix_len],
-            format!(
-                "{}\n\n{}\n\n{}",
-                layers::CORE_LAYER.trim(),
-                layers::USAGE_LAYER.trim(),
-                layers::OPINIONATED_LAYER.trim()
-            )
+            names[..static_count],
+            expected_static[..],
+            "static layers, then the dynamic tail"
         );
+        assert_eq!(prompt[..breakdown.cached_prefix_len], expected_prefix);
         let tail = &prompt[breakdown.cached_prefix_len..];
         assert!(tail.contains("Working directory: /w"));
         assert!(tail.contains("Conversation log: /log.jsonl"));
@@ -723,7 +744,9 @@ mod tests {
         let breakdown = system_prompt_breakdown(&options);
         let prompt = &breakdown.assembled;
         assert!(prompt.starts_with("Be terse."));
+        // @fork-change: native-windows-runtime | ADD | symbols=custom_prompt_replaces_layers_keeps_tail | why=Assert the custom prompt omits the Windows pwsh layer | ref=base:1e2bfc6b2
         assert_eq!(breakdown.segments[0].name, "custom");
+        assert!(!prompt.contains("pwsh"));
         assert!(prompt.contains("## AGENTS.md\n\nRule one."));
         assert!(prompt.contains("Working directory: /w"));
         assert!(prompt.contains("Current date: "));
@@ -847,10 +870,78 @@ mod tests {
             .iter()
             .map(|segment| segment.name)
             .collect();
+        // @fork-change: native-windows-runtime | MODIFY | symbols=model_prompt_extras_form_the_last_static_segment | why=Expect the pwsh layer between model extras and the dynamic tail on Windows | ref=base:1e2bfc6b2
+        #[cfg(windows)]
+        assert_eq!(
+            names[..6],
+            [
+                "core",
+                "usage",
+                "opinionated",
+                "model-prompts",
+                "windows-pwsh",
+                "packages"
+            ],
+            "model extras, then the Windows pwsh layer, then the dynamic tail"
+        );
+        #[cfg(not(windows))]
         assert_eq!(
             names[..5],
             ["core", "usage", "opinionated", "model-prompts", "packages"],
             "extras are the last static segment, directly before the dynamic tail"
         );
+    }
+
+    // @fork-change: native-windows-runtime | ADD | symbols=windows_pwsh_layer_is_windows_only_and_follows_the_bash_layers,windows_pwsh_layer_needs_the_python_tool | why=Cover pwsh layer placement and Windows-only gating | ref=base:1e2bfc6b2
+    #[test]
+    fn windows_pwsh_layer_is_windows_only_and_follows_the_bash_layers() {
+        let breakdown = system_prompt_breakdown(&Fixture::new().options());
+        let prompt = &breakdown.assembled;
+        #[cfg(windows)]
+        {
+            let segment = breakdown
+                .segments
+                .iter()
+                .find(|segment| segment.name == "windows-pwsh")
+                .expect("the Windows pwsh layer renders");
+            assert_eq!(segment.kind, SegmentKind::Static);
+            assert!(segment.text.contains("pwsh(command: str) -> PwshHandle"));
+            assert!(segment.text.starts_with("## Windows PowerShell tool"));
+            let prefix = &prompt[..breakdown.cached_prefix_len];
+            assert!(prefix.contains(segment.text.as_str()));
+            let names: Vec<&str> = breakdown
+                .segments
+                .iter()
+                .map(|segment| segment.name)
+                .collect();
+            let pwsh_index = names
+                .iter()
+                .position(|name| *name == "windows-pwsh")
+                .unwrap();
+            let packages_index = names.iter().position(|name| *name == "packages").unwrap();
+            assert_eq!(pwsh_index + 1, packages_index);
+        }
+        #[cfg(not(windows))]
+        {
+            assert!(!prompt.contains("pwsh"));
+            assert!(!breakdown
+                .segments
+                .iter()
+                .any(|segment| segment.name == "windows-pwsh"));
+        }
+    }
+
+    #[test]
+    fn windows_pwsh_layer_needs_the_python_tool() {
+        let fixture = Fixture::new();
+        let mut options = fixture.options();
+        options.selected_tools = vec!["bash"];
+        let breakdown = system_prompt_breakdown(&options);
+        assert!(!breakdown
+            .segments
+            .iter()
+            .any(|segment| segment.name == "windows-pwsh"));
+        #[cfg(windows)]
+        assert!(!breakdown.assembled.contains("pwsh"));
     }
 }

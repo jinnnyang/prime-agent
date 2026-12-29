@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=tests | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 //! The `agent_traces` unit battery: the header validation, the scripted upload's
 //! request + cursor + trace-log contract, the retry/rate gates, the parent-chain +
 //! git-context resolution, the preview, the find walk, and the outbox entry hash.

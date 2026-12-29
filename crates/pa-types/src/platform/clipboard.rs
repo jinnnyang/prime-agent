@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=clipboard | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 //! The clipboard plain-text write as a hand-declared user32/kernel32 extern
 //! wall (repo policy: pinned constants and externs, no windows-sys
 //! dependency). `pa-tui` forbids `unsafe`, so the wall lives here and the

@@ -135,6 +135,14 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --locked -p pa-cli --test rpc_mode_e2e rpc_disc_4594 -- --test-threads=1 --nocapture
+      # The prompt guards exercise the cfg(windows) prompt and bootstrap
+      # assertions (the windows-pwsh static layer, the pwsh binding); the
+      # nightly battery's pa-core run covers the crate-wide Windows tests.
+      - name: The Windows prompt guard suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p pa-core --test prompt_guards -- --nocapture
       - name: Run the triage battery (the three scripted TUI scenarios)
         shell: bash
         run: |

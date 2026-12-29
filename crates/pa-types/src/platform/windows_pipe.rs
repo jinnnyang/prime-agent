@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=windows_pipe | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 //! Named-pipe transport for Windows endpoints (`\\.\pipe\` namespace): byte-mode duplex instances,
 //! local-only, clients waiting while every instance is busy (Node's `net` on Windows); implements
 //! the shared [`TransportListener`] / [`TransportStream`] / [`BlockingTransportStream`] contracts.

@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=daemon | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 //! The daemon-ensure concern: the socket probe, the stale-daemon shutdown, the
 //! detached supervisor spawn, and the startup poll window.
 

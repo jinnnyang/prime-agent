@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=process | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 //! Process control: signals, process groups, detached spawns. Signatures
 //! that report outcomes return `bool` where callers treat "unproven"
 //! conservatively (a kill that could not be proven reports false, matching

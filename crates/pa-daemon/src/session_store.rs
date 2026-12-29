@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=session_store | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 //! Append-only session store on disk: one JSONL file per session under
 //! `<agent-dir>/sessions/<uuid>.jsonl`, first line is the `session` header,
 //! entries form a parent-id chain (tree). Layout compatibility with the TS

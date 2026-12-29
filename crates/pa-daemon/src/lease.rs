@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=lease | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 //! Session leases: one process may host one runtime per canonical session
 //! file — a lease is `<agent-dir>/session-leases/<sha256(path)>.lock`
 //! containing `owner.json`, acquired by an atomic rename; stale owners are

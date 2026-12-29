@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=window | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 //! Generation-certified active session windows. Cold reads scan metadata to root;
 //! warm reads touch only the canonical header and the retained transcript suffix.
 //! JSONL remains authoritative; historical consumers explicitly hydrate.
