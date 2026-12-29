@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=mod | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 //! Cross-crate platform contracts: transport, process identity, and home-dir resolution. pa-types
 //! is
 //! the only crate every platform consumer can depend on, so the shared platform traits live here;

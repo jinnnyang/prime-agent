@@ -1105,12 +1105,12 @@ async fn a_refused_emit_writes_nothing() {
         )
         .await
         .unwrap_err();
+    // @fork-change: native-windows-runtime | MODIFY | symbols=a_refused_emit_writes_nothing | why=Compare against the platform's own missing-file error text | ref=base:1e2bfc6b2
+    let missing = fixture.cwd.join("MISSING.md");
+    let missing_error = std::fs::metadata(&missing).unwrap_err();
     assert_eq!(
         error.to_string(),
-        format!(
-            "design: cannot read {}: No such file or directory (os error 2)",
-            fixture.cwd.join("MISSING.md").display()
-        )
+        format!("design: cannot read {}: {missing_error}", missing.display())
     );
     assert_eq!(std::fs::read(fixture.outputs_file()).unwrap(), before);
     assert!(!fixture.session_dir.join(super::FACTORY_FILES_DIR).exists());
@@ -1305,7 +1305,8 @@ fn factory_compile_resolves_names_through_the_library_scan() {
     .unwrap();
     std::fs::write(dir.join("prompts/greet.md"), "Greet.\n").unwrap();
     std::fs::create_dir_all(user.path().join("sweep")).unwrap();
-    let md = user.path().join("sweep/MACHINE.md");
+    // @fork-change: native-windows-runtime | MODIFY | symbols=factory_compile_resolves_names_through_the_library_scan | why=Build the compiled machine path with platform separators | ref=base:1e2bfc6b2
+    let md = user.path().join("sweep").join("MACHINE.md");
     std::fs::write(
         &md,
         "---\nname: sweep\ndescription: Sweep.\n---\n```machine-spec\n{\"states\": [{\"id\": \"a\", \"entry\": true, \"subagent\": {\"prompt\": \"Go.\"}}]}\n```\n",

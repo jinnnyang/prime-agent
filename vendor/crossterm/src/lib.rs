@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=lib | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 #![deny(unused_imports, unused_must_use)]
 
 //! # Cross-platform Terminal Manipulation Library

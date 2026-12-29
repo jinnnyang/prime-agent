@@ -49,6 +49,17 @@ try:
 const RLM_BOOTSTRAP_BASH_NOTICES_LINE_CODE: &str =
     "    _prime_agent_rlm_module._set_completion_notices_wired(True)\n";
 
+// @fork-change: native-windows-runtime | ADD | symbols=RLM_BOOTSTRAP_PWSH_BINDING_LINE_CODE,RLM_BOOTSTRAP_PWSH_MISSING_CODE | why=Declare the Windows-only kernel pwsh binding and missing-runtime fallback | ref=base:1e2bfc6b2
+/// Windows-only binding inside the bootstrap's try block: the kernel namespace
+/// exposes `pwsh` only where the Windows-only prompt layer documents it.
+#[cfg(windows)]
+const RLM_BOOTSTRAP_PWSH_BINDING_LINE_CODE: &str = "    pwsh = _prime_agent_rlm_module.pwsh\n";
+
+/// Windows-only fallback defined inside the except block, next to `def bash`.
+#[cfg(windows)]
+const RLM_BOOTSTRAP_PWSH_MISSING_CODE: &str =
+    "\n    def pwsh(command):\n        rlm._raise_missing()\n";
+
 const RLM_BOOTSTRAP_RUNTIME_TAIL_CODE: &str = r#"
 except Exception as _prime_agent_rlm_error:
     _PRIME_AGENT_RLM_IMPORT_ERROR = str(_prime_agent_rlm_error)
@@ -139,10 +150,16 @@ pub fn build_rlm_bootstrap_code(
     bash_notices_wired: bool,
 ) -> String {
     let mut runtime_code = String::from(RLM_BOOTSTRAP_RUNTIME_HEAD_CODE);
+    // @fork-change: native-windows-runtime | ADD | symbols=build_rlm_bootstrap_code | why=Bind pwsh in the kernel namespace on Windows hosts | ref=base:1e2bfc6b2
+    #[cfg(windows)]
+    runtime_code.push_str(RLM_BOOTSTRAP_PWSH_BINDING_LINE_CODE);
     if bash_notices_wired {
         runtime_code.push_str(RLM_BOOTSTRAP_BASH_NOTICES_LINE_CODE);
     }
     runtime_code.push_str(RLM_BOOTSTRAP_RUNTIME_TAIL_CODE);
+    // @fork-change: native-windows-runtime | ADD | symbols=build_rlm_bootstrap_code | why=Install the Windows-only pwsh fallback in the bootstrap except block | ref=base:1e2bfc6b2
+    #[cfg(windows)]
+    runtime_code.push_str(RLM_BOOTSTRAP_PWSH_MISSING_CODE);
     let base_code = format!("{RLM_BOOTSTRAP_HEADER_CODE}\n\n{runtime_code}");
     // TS: `[...new Set(pythonSkills.map(...))]` — first-seen order, so the pre-import loop follows
     // the session's skill discovery order. Carry each skill's selected `package_path` so an
@@ -258,6 +275,22 @@ mod tests {
         let code = build_rlm_bootstrap_code(&[], false);
         assert!(code.contains("import rlm as _prime_agent_rlm_module"));
         assert!(!code.contains("_PrimeAgentUnavailableSkill"));
+    }
+
+    // @fork-change: native-windows-runtime | ADD | symbols=bootstrap_binds_pwsh_only_on_windows | why=Cover the Windows-only pwsh bootstrap binding and fallback | ref=base:1e2bfc6b2
+    #[test]
+    fn bootstrap_binds_pwsh_only_on_windows() {
+        let code = build_rlm_bootstrap_code(&[], false);
+        assert_eq!(
+            code.contains("pwsh = _prime_agent_rlm_module.pwsh"),
+            cfg!(windows),
+            "the pwsh binding is Windows-only: {code}"
+        );
+        assert_eq!(
+            code.contains("def pwsh(command):"),
+            cfg!(windows),
+            "the missing-runtime pwsh fallback is Windows-only: {code}"
+        );
     }
 
     #[test]

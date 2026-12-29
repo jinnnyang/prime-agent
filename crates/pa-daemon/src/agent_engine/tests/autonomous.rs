@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=autonomous | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 //! The autonomous tests (the driver loop, its gate and its limit).
 use super::*;
 

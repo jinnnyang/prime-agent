@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=clipboard_image | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 //! Reading an image from the system clipboard for editor paste: prefer a supported
 //! image type (PNG, JPEG, GIF, WebP) and hand back the payload plus its mime type.
 //! Every reader is best-effort: a missing tool, an empty clipboard, or an unsupported

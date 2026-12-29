@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=clipboard | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 //! Terminal clipboard requests. Local clipboard tools confirm delivery;
 //! tmux buffer forwarding and OSC 52 cannot confirm receipt by the user's
 //! terminal. All user-facing copy paths share this chain and its size cap.
@@ -359,10 +360,20 @@ fn tmux_clipboard_blocked(carriable: bool, blocks: impl FnOnce() -> bool) -> Opt
     (carriable && blocks()).then(|| TMUX_CLIPBOARD_BLOCKED.to_string())
 }
 
+// @fork-change: native-windows-runtime | ADD | symbols=strip_invisible | why=Strip BOM and edge zero-width characters from copied output per #93 | ref=base:1e2bfc6b2
+/// Edge pollution that never carries copy content: every character here is
+/// invisible in a terminal yet survives a paste, so a command like `dir`
+/// pastes as a name PowerShell cannot resolve (#93). Only the payload's
+/// edges are stripped: these characters can be meaningful inside content
+/// (ZWNJ shapes Arabic and Persian words), so the middle stays untouched.
+fn strip_invisible(text: &str) -> &str {
+    const ZERO_WIDTH: [char; 4] = ['\u{200B}', '\u{200C}', '\u{200D}', '\u{2060}'];
+    text.trim_start_matches('\u{FEFF}').trim_matches(ZERO_WIDTH)
+}
+
 fn copy_with_env(text: &str, sink: &mut OscSink, env: &Env) -> Result<CopyOutcome, String> {
-    // A leading BOM is never copy content: it would otherwise ride into the
-    // clipboard (or the OSC 52 payload), surviving UTF-8 decoding as U+FEFF.
-    let text = text.trim_start_matches('\u{FEFF}');
+    // @fork-change: native-windows-runtime | MODIFY | symbols=copy_with_env | why=Sanitize edge invisible characters before every clipboard and OSC 52 path | ref=base:1e2bfc6b2
+    let text = strip_invisible(text);
     let remote = is_remote_session(env);
     // The cap gate is a length check, not the encoding: the local
     // helpers below take the raw payload, and only an OSC 52 write
@@ -450,6 +461,28 @@ mod tests {
             .decode(encoded)
             .expect("the payload is base64");
         assert_eq!(copied, b"dir");
+    }
+
+    // @fork-change: native-windows-runtime | ADD | symbols=zero_width_characters_never_reach_the_clipboard | why=Pin edge zero-width stripping in the OSC 52 copy payload per #93 | ref=base:1e2bfc6b2
+    #[test]
+    fn zero_width_characters_never_reach_the_clipboard() {
+        use base64::Engine;
+        let mut sink = OscSink::Buffer(Vec::new());
+        let result = copy_with_env("\u{200B}dir\u{200C}\u{2060}", &mut sink, &plain_env());
+        assert_eq!(result, Ok(CopyOutcome::Requested));
+        let OscSink::Buffer(bytes) = sink else {
+            panic!("the buffer sink stays a buffer");
+        };
+        let sequence = String::from_utf8(bytes).expect("an OSC 52 sequence is ASCII");
+        let encoded = sequence
+            .strip_prefix("\x1b]52;c;")
+            .and_then(|rest| rest.strip_suffix('\x07'))
+            .expect("the OSC 52 frame wraps the payload");
+        let copied = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .expect("the payload is base64");
+        assert_eq!(copied, b"dir");
+        assert_eq!(strip_invisible("a\u{200D}b"), "a\u{200D}b");
     }
 
     #[test]

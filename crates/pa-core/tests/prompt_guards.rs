@@ -15,7 +15,8 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use pa_core::prompts::layers::{CORE_LAYER, OPINIONATED_LAYER, USAGE_LAYER};
+// @fork-change: native-windows-runtime | MODIFY | symbols=prompt_guards imports | why=Bring the Windows pwsh layer constant into the prompt guards | ref=base:1e2bfc6b2
+use pa_core::prompts::layers::{CORE_LAYER, OPINIONATED_LAYER, USAGE_LAYER, WINDOWS_PWSH_LAYER};
 use pa_core::prompts::model_prompts::MODEL_PROMPTS_TOML;
 use pa_core::prompts::system_prompt::{
     system_prompt_breakdown, BuildSystemPromptOptions, FactoryChild, SegmentKind,
@@ -97,6 +98,8 @@ fn static_layers_contain_no_dynamic_content() {
         ("usage", USAGE_LAYER),
         ("opinionated", OPINIONATED_LAYER),
         ("model-prompts", MODEL_PROMPTS_TOML),
+        // @fork-change: native-windows-runtime | ADD | symbols=static_layers_contain_no_dynamic_content | why=Cover the windows-pwsh layer in the static-layer guards | ref=base:1e2bfc6b2
+        ("windows-pwsh", WINDOWS_PWSH_LAYER),
     ] {
         for marker in DYNAMIC_ONLY_MARKERS {
             assert!(
@@ -143,14 +146,22 @@ fn cached_prefix_is_stable_across_sessions() {
         &first.assembled[..first.cached_prefix_len],
         &second.assembled[..second.cached_prefix_len]
     );
+    // @fork-change: native-windows-runtime | MODIFY | symbols=cached_prefix_is_stable_across_sessions | why=Expect the pwsh layer in the cached prefix on Windows | ref=base:1e2bfc6b2
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut expected_prefix = format!(
+        "{}\n\n{}\n\n{}\n\nmodel guidance.",
+        CORE_LAYER.trim(),
+        USAGE_LAYER.trim(),
+        OPINIONATED_LAYER.trim()
+    );
+    #[cfg(windows)]
+    {
+        expected_prefix.push_str("\n\n");
+        expected_prefix.push_str(WINDOWS_PWSH_LAYER.trim());
+    }
     assert_eq!(
         &first.assembled[..first.cached_prefix_len],
-        &format!(
-            "{}\n\n{}\n\n{}\n\nmodel guidance.",
-            CORE_LAYER.trim(),
-            USAGE_LAYER.trim(),
-            OPINIONATED_LAYER.trim()
-        )
+        &expected_prefix
     );
 
     let first_tail = &first.assembled[first.cached_prefix_len..];
@@ -179,6 +190,37 @@ fn cached_prefix_is_stable_across_sessions() {
             segment.name
         );
     }
+}
+
+// @fork-change: native-windows-runtime | ADD | symbols=windows_pwsh_layer_is_well_formed,pwsh_surface_is_windows_only | why=Guard pwsh layer wording and the Windows-only kernel prompt surface | ref=base:1e2bfc6b2
+#[test]
+fn windows_pwsh_layer_is_well_formed() {
+    assert!(WINDOWS_PWSH_LAYER.contains("pwsh(command: str) -> PwshHandle"));
+    assert!(WINDOWS_PWSH_LAYER.contains("PwshResult"));
+    assert!(WINDOWS_PWSH_LAYER.contains("`exit $LASTEXITCODE`"));
+    for banned in ["[bash-done]", "[cell-done]", "[<kind"] {
+        assert!(!WINDOWS_PWSH_LAYER.contains(banned));
+    }
+    for phrase in SLEEP_BAN_PHRASES {
+        assert!(!WINDOWS_PWSH_LAYER.contains(phrase));
+    }
+    assert!(
+        !WINDOWS_PWSH_LAYER.to_ascii_lowercase().contains("primary"),
+        "the pwsh layer must not claim priority over bash"
+    );
+}
+
+#[test]
+fn pwsh_surface_is_windows_only() {
+    let code = pa_core::kernel::bootstrap::build_rlm_bootstrap_code(&[], false);
+    assert_eq!(code.contains("pwsh"), cfg!(windows), "{code}");
+    assert_eq!(kernel_bound_names().contains("pwsh"), cfg!(windows));
+    let skills = sorted_bundled_skills();
+    let settings = default_settings();
+    let resources = LoadedResources::default();
+    let prompt =
+        system_prompt_breakdown(&session_options(&settings, &resources, &skills)).assembled;
+    assert_eq!(prompt.contains("pwsh"), cfg!(windows));
 }
 
 // Tool surface
@@ -358,6 +400,10 @@ fn kernel_bound_names() -> BTreeSet<String> {
         }
         if line.starts_with("bash = ") {
             names.insert("bash".to_string());
+        }
+        // @fork-change: native-windows-runtime | ADD | symbols=kernel_bound_names | why=Recognize the Windows-only pwsh kernel binding | ref=base:1e2bfc6b2
+        if line.starts_with("pwsh = ") {
+            names.insert("pwsh".to_string());
         }
         if let Some(rest) = line.strip_prefix("import rlm.mcp as ") {
             names.insert(rest.trim().to_string());

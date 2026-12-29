@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=colors | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 use crate::style::{Color, Colored};
 
 /// Represents, optionally, a foreground and/or a background color.

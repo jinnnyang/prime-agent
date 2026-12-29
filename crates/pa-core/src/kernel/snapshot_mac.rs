@@ -470,6 +470,20 @@ fn repair_partial_key(temp: &Path, final_path: &Path) -> io::Result<[u8; SNAPSHO
             return Err(error);
         }
     };
+    // @fork-change: native-windows-runtime | ADD | symbols=repair_partial_key | why=Return a completed key without locking it so Windows mandatory locks never block concurrent readers | ref=base:1e2bfc6b2
+    #[cfg(not(unix))]
+    match lock_target.metadata() {
+        Ok(metadata) if metadata.is_file() && metadata.len() == SNAPSHOT_MAC_KEY_BYTES as u64 => {
+            let key = read_complete_key_from_handle(&lock_target);
+            let _ = std::fs::remove_file(temp);
+            return key;
+        }
+        Ok(_) => {}
+        Err(error) => {
+            let _ = std::fs::remove_file(temp);
+            return Err(error);
+        }
+    }
     if let Err(error) = crate::platform::lock_exclusive(&lock_target) {
         let _ = std::fs::remove_file(temp);
         return Err(error);
@@ -488,6 +502,27 @@ fn repair_partial_key(temp: &Path, final_path: &Path) -> io::Result<[u8; SNAPSHO
     let _ = crate::platform::unlock_file(&lock_target);
     let _ = std::fs::remove_file(temp);
     repaired
+}
+
+// @fork-change: native-windows-runtime | ADD | symbols=read_complete_key_from_handle | why=Read a completed key through an already-open handle without taking a byte-range lock | ref=base:1e2bfc6b2
+/// Read the complete key through an already-open handle. A partial or
+/// non-regular file answers the ordinary wrong-length error so a repairer
+/// still replaces it under the lock.
+#[cfg(not(unix))]
+fn read_complete_key_from_handle(file: &std::fs::File) -> io::Result<[u8; SNAPSHOT_MAC_KEY_BYTES]> {
+    use std::io::Read;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.len() != SNAPSHOT_MAC_KEY_BYTES as u64 {
+        return Err(wrong_length_key());
+    }
+    let mut reader = file;
+    let mut key = [0u8; SNAPSHOT_MAC_KEY_BYTES];
+    reader.read_exact(&mut key)?;
+    let mut trailing = [0u8; 1];
+    if reader.read(&mut trailing)? != 0 {
+        return Err(wrong_length_key());
+    }
+    Ok(key)
 }
 
 /// fsync the key's directory so a published or repaired key survives a crash.

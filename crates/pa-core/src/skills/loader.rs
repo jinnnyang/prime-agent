@@ -106,7 +106,8 @@ pub fn load_skills(options: &LoadSkillsOptions) -> LoadSkillsResult {
     };
 
     let user_skills_dir = options.agent_dir.join("skills");
-    let project_skills_dir = options.cwd.join(CONFIG_DIR_NAME).join("skills");
+    // @fork-change: native-windows-runtime | MODIFY | symbols=load_skills | why=Build the project skills directory with platform path separators | ref=base:1e2bfc6b2
+    let project_skills_dir = options.cwd.join(".prime").join("agent").join("skills");
 
     if options.include_defaults {
         let user_result = load_skills_from_dir(&user_skills_dir, "user");

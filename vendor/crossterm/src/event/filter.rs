@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=filter | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 use crate::event::InternalEvent;
 
 /// Interface for filtering an `InternalEvent`.

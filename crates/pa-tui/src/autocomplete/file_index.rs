@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=file_index | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 //! The session file index: an in-memory mirror of the `@` completion's walk results
 //! under the session base — fd printed-form paths, relative to the base, directories
 //! keeping their trailing `/` — so a query answers from memory instead of walking the

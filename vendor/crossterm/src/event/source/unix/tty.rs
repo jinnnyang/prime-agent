@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=tty | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 #[cfg(feature = "libc")]
 use std::os::unix::prelude::AsRawFd;
 use std::{collections::VecDeque, io, os::unix::net::UnixStream, time::Duration};

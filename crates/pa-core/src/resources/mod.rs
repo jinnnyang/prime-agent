@@ -731,7 +731,8 @@ mod tests {
         let cwd = tmp.path().join("proj");
         // Stop ancestor `.agents/skills` discovery inside this temp workspace.
         fs::create_dir_all(cwd.join(".git")).unwrap();
-        let project_skills = cwd.join(".prime/agent/skills");
+        // @fork-change: native-windows-runtime | MODIFY | symbols=skill_statuses_explain_every_discovered_skill | why=Build the expected project skill path with platform separators | ref=base:1e2bfc6b2
+        let project_skills = cwd.join(".prime").join("agent").join("skills");
         let user_skills = agent_dir.join("skills");
         let bundled_goal = write_skill_dir(&bundled.join("goal"), &named("goal"), Some("goal"));
         let project_goal = write_skill_dir(&project_skills.join("goal"), &named("goal"), None);

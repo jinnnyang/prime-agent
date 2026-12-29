@@ -295,21 +295,26 @@ pub(crate) fn is_agent_message_receipt(text: Option<&str>, messages: &[Value]) -
     })
 }
 
+// @fork-change: native-windows-runtime | MODIFY | symbols=BackgroundShell | why=Document both bash and pwsh handle reprs | ref=base:1e2bfc6b2
 /// A background shell launched by the cell (TS `readBackgroundShellHandle`:
-/// the result is a `<BashHandle pid=... running|exit_code=N command=...>`
-/// repr).
+/// the result is a `<BashHandle|PwshHandle pid=... running|exit_code=N
+/// command=...>` repr).
 pub(crate) struct BackgroundShell {
     pub(crate) exit_code: Option<i64>,
 }
 
-/// TS `readLiteralShellLaunch`: the cell is a single `bash('...')` call
-/// (optionally assigned, optionally preceded by the rlm import).
+// @fork-change: native-windows-runtime | MODIFY | symbols=literal_shell_command | why=Accept pwsh launches alongside bash | ref=base:1e2bfc6b2
+/// TS `readLiteralShellLaunch`: the cell is a single `bash('...')` or
+/// `pwsh('...')` call (optionally assigned, optionally preceded by the rlm
+/// import).
 pub(crate) fn literal_shell_command(code: &str) -> Option<String> {
     let launch: Vec<&str> = code
         .trim()
         .lines()
         .filter(|line| {
-            !line.trim().is_empty() && !line.trim_start().starts_with("from rlm import bash")
+            !line.trim().is_empty()
+                && !line.trim_start().starts_with("from rlm import bash")
+                && !line.trim_start().starts_with("from rlm import pwsh")
         })
         .filter(|line| line.trim() != "import rlm")
         .collect();
@@ -320,8 +325,10 @@ pub(crate) fn literal_shell_command(code: &str) -> Option<String> {
     }
     let head = &source[..open];
     let call = head.trim_end();
-    // `(?:([A-Za-z_]\w*)\s*=\s*)?(?:rlm\.)?bash`
-    let call_name = call.strip_suffix("bash")?;
+    // `(?:([A-Za-z_]\w*)\s*=\s*)?(?:rlm\.)?(?:bash|pwsh)`
+    let call_name = call
+        .strip_suffix("bash")
+        .or_else(|| call.strip_suffix("pwsh"))?;
     let call_name = call_name.strip_suffix(".rlm").unwrap_or(call_name);
     if !call_name.is_empty() {
         let trimmed = call_name.trim();
@@ -364,7 +371,10 @@ pub(crate) fn read_python_string(text: &str) -> Option<String> {
 pub(crate) fn read_background_shell(code: &str, details: &Value) -> Option<BackgroundShell> {
     let result = details.get("result")?.as_str()?;
     let trimmed = result.trim();
-    let rest = trimmed.strip_prefix("<BashHandle pid=")?;
+    // @fork-change: native-windows-runtime | MODIFY | symbols=read_background_shell | why=Accept PwshHandle background shells alongside BashHandle | ref=base:1e2bfc6b2
+    let rest = trimmed
+        .strip_prefix("<BashHandle pid=")
+        .or_else(|| trimmed.strip_prefix("<PwshHandle pid="))?;
     let (pid, rest) = rest.split_once(' ')?;
     if pid.parse::<u64>().ok()? == 0 {
         return None;

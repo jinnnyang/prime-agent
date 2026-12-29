@@ -1028,7 +1028,8 @@ async fn a_fresh_session_reports_skill_problems_on_its_first_turn() {
     let cwd = tmp.path().join("project");
     let agent_dir = tmp.path().join("agent");
     std::fs::create_dir_all(&cwd).unwrap();
-    let user_goal = agent_dir.join("skills/goal/SKILL.md");
+    // @fork-change: native-windows-runtime | MODIFY | symbols=a_fresh_session_reports_skill_problems_on_its_first_turn | why=Build the expected user skill path with platform separators | ref=base:1e2bfc6b2
+    let user_goal = agent_dir.join("skills").join("goal").join("SKILL.md");
     std::fs::create_dir_all(user_goal.parent().unwrap()).unwrap();
     std::fs::write(&user_goal, "---\nname: goal\ndescription: Mine\n---\nBody").unwrap();
     let engine = create_session(SessionEngineConfig {

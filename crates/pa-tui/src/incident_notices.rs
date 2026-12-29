@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=incident_notices | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 //! Daemon incident notices for the agents view: reuse the `prime-agent
 //! incident` classifier (`pa_types::incident`) to surface one collapsed,
 //! dismissible notice line (worker crash, command-timeout burst, or an

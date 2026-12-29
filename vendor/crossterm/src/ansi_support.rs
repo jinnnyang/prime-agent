@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=ansi_support | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crossterm_winapi::{ConsoleMode, Handle};

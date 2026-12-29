@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=orphan_journal | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 //! Orphan-process journal: the runtime journals every `bash()` process group
 //! under the kernel pid into the file named by
 //! `PRIME_AGENT_INTERNAL_ORPHAN_PROCESS_JOURNAL`; the host reaps those

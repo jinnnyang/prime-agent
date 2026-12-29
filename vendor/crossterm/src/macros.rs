@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=macros | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 /// Append a the first few characters of an ANSI escape code to the given string.
 #[macro_export]
 #[doc(hidden)]

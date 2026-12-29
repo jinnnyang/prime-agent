@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=tests | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 //! npm/git package flows against local fixtures: a bash "npm" shim (no
 //! network) and a bare git repo cloned over the filesystem.
 

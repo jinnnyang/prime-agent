@@ -1,3 +1,4 @@
+// @fork-change: native-windows-runtime | MODIFY | symbols=content_style | why=Carry the native Windows runtime changes on the rebased base | ref=base:ed568f8de
 //! This module contains the `content style` that can be applied to an `styled content`.
 
 use std::fmt::Display;
