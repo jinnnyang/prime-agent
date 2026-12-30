@@ -781,3 +781,55 @@ async fn anchored_backfill_accepts_descendant_appends_and_restored_branch() {
         );
     }
 }
+
+// @fork-change: web-protocol | ADD | symbols=get_entry_payload_returns_the_un_elided_message | why=Cover the entry payload fetch against the elided display transcript | ref=base:ed568f8de
+#[tokio::test]
+async fn get_entry_payload_returns_the_un_elided_message() {
+    let dir = session_dir();
+    let path = dir.join("entry-payload.jsonl");
+    let mut fixture = Fixture {
+        content: header_line("entry-payload"),
+        prev: None,
+        id: 0,
+    };
+    fixture.row(|prev, id| {
+        message_row(
+            prev,
+            id,
+            &json!({ "role": "user", "content": "hi", "timestamp": 1000u64 }),
+        )
+    });
+    fixture.row(|prev, id| message_row(prev, id, &image_tool_result_message()));
+    std::fs::write(&path, &fixture.content).unwrap();
+    let worker = worker_over(&dir, &path).await;
+
+    // The display transcript elides the toolResult image payload...
+    let response = worker
+        .dispatch(
+            "get_messages",
+            &json!({ "capabilities": ["elide_snapshot_images"] }),
+        )
+        .await;
+    assert!(response.success, "{response:?}");
+    let messages = response.data.unwrap()["messages"]
+        .as_array()
+        .expect("messages array")
+        .clone();
+    assert_eq!(messages[1]["content"][1]["data"], "");
+
+    // ...and get_entry_payload returns that entry's raw message.
+    let payload = worker
+        .dispatch("get_entry_payload", &json!({ "entryId": "m0000002" }))
+        .await;
+    assert!(payload.success, "{payload:?}");
+    let data = payload.data.expect("payload data");
+    assert_eq!(data["entryId"], "m0000002");
+    assert_eq!(data["message"]["role"], "toolResult");
+    assert_eq!(data["message"]["content"][1]["data"], "QUJDRA==");
+
+    let unknown = worker
+        .dispatch("get_entry_payload", &json!({ "entryId": "missing" }))
+        .await;
+    assert!(!unknown.success);
+    assert!(unknown.error.unwrap_or_default().contains("Unknown entry"));
+}

@@ -926,8 +926,9 @@ pub(super) fn message_role(message: &Value) -> Option<&str> {
     message.get("role").and_then(Value::as_str)
 }
 
+// @fork-change: web-protocol | MODIFY | symbols=session_store::view::entry_message | why=Expose the display-row message conversion to get_entry_payload | ref=base:ed568f8de
 /// A row's wire message (`custom_message` rows rejoin as `role: "custom"`).
-fn entry_message(entry: &SessionEntry) -> Option<std::borrow::Cow<'_, Value>> {
+pub(crate) fn entry_message(entry: &SessionEntry) -> Option<std::borrow::Cow<'_, Value>> {
     match entry.type_.as_str() {
         "message" => entry.fields.get("message").map(std::borrow::Cow::Borrowed),
         "custom_message" => {

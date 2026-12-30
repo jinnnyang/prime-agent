@@ -430,6 +430,32 @@ const WIRE_FIXTURES: &[(&str, &str)] = &[
         "search_session_content",
         r#"{"type": "search_session_content", "query": "backoff"}"#,
     ),
+    // @fork-change: web-protocol | ADD | symbols=WIRE_FIXTURES | why=Cover the provider-auth and entry-payload command types in the breadth fixtures | ref=base:ed568f8de
+    ("auth_providers", r#"{"type": "auth_providers"}"#),
+    (
+        "auth_set_api_key",
+        r#"{"type": "auth_set_api_key", "provider": "openai", "apiKey": "sk-test"}"#,
+    ),
+    (
+        "auth_logout",
+        r#"{"type": "auth_logout", "provider": "openai"}"#,
+    ),
+    (
+        "auth_login_start",
+        r#"{"type": "auth_login_start", "provider": "anthropic"}"#,
+    ),
+    (
+        "auth_login_submit",
+        r#"{"type": "auth_login_submit", "loginId": "login-1", "value": "code"}"#,
+    ),
+    (
+        "auth_login_cancel",
+        r#"{"type": "auth_login_cancel", "loginId": "login-1"}"#,
+    ),
+    (
+        "get_entry_payload",
+        r#"{"type": "get_entry_payload", "activeSessionId": "sess", "entryId": "m1"}"#,
+    ),
 ];
 
 #[test]

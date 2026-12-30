@@ -189,6 +189,14 @@ command_type_names! {
     KillPersistentShell => "kill_persistent_shell",
     GetSessionMessages => "get_session_messages",
     SearchSessionContent => "search_session_content",
+    // @fork-change: web-protocol | ADD | symbols=KNOWN_COMMAND_TYPES,command_type_name | why=Declare the provider-auth and entry-payload command types | ref=base:ed568f8de
+    AuthProviders => "auth_providers",
+    AuthSetApiKey => "auth_set_api_key",
+    AuthLogout => "auth_logout",
+    AuthLoginStart => "auth_login_start",
+    AuthLoginSubmit => "auth_login_submit",
+    AuthLoginCancel => "auth_login_cancel",
+    GetEntryPayload => "get_entry_payload",
 }
 
 /// Parsed client command envelope.
@@ -733,6 +741,10 @@ pub fn command_active_session_id(command: &DaemonCommand) -> Option<&str> {
         | DaemonCommand::GetSessionMessages {
             active_session_id, ..
         }
+        // @fork-change: web-protocol | ADD | symbols=command_active_session_id | why=Route get_entry_payload to its session worker | ref=base:ed568f8de
+        | DaemonCommand::GetEntryPayload {
+            active_session_id, ..
+        }
         | DaemonCommand::GetRlmChildren {
             active_session_id, ..
         }
@@ -967,6 +979,13 @@ pub fn command_active_session_id(command: &DaemonCommand) -> Option<&str> {
         | DaemonCommand::TailPersistentShell { .. }
         | DaemonCommand::KillPersistentShell { .. }
         | DaemonCommand::Restart { .. }
+        // @fork-change: web-protocol | ADD | symbols=command_active_session_id | why=Provider auth commands carry no session selector | ref=base:ed568f8de
+        | DaemonCommand::AuthProviders { .. }
+        | DaemonCommand::AuthSetApiKey { .. }
+        | DaemonCommand::AuthLogout { .. }
+        | DaemonCommand::AuthLoginStart { .. }
+        | DaemonCommand::AuthLoginSubmit { .. }
+        | DaemonCommand::AuthLoginCancel { .. }
         | DaemonCommand::Shutdown { .. } => None,
     }
 }

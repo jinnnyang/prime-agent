@@ -1,0 +1,1 @@
+- Added daemon protocol extensions for web clients: provider auth (`auth_providers`, `auth_set_api_key`, `auth_logout`, `auth_login_start` / `auth_login_submit` / `auth_login_cancel` with `auth_login_event`) and `get_entry_payload`.

@@ -57,6 +57,8 @@ pub use write::session_header_line;
 mod view;
 
 use view::{message_text, normalize_state_status};
+// @fork-change: web-protocol | ADD | symbols=session_store::entry_message | why=Re-export the display-row message conversion for get_entry_payload | ref=base:ed568f8de
+pub(crate) use view::entry_message;
 
 // The message-role helper's remaining bare-path callers are the test children; the binding
 // rides the test builds only.

@@ -1312,6 +1312,65 @@ impl Supervisor {
                 self.handle_retry_worker(command, &client_id, &command_id, &type_name)
                     .await
             }
+            // @fork-change: web-protocol | ADD | symbols=Supervisor::execute_parsed_command | why=Supervisor-owned provider-auth command arms | ref=base:ed568f8de
+            DaemonCommand::AuthProviders { .. } => {
+                let response = self.handle_auth_providers(&command_id, &type_name).await;
+                (vec![response_line(&response)], false)
+            }
+            DaemonCommand::AuthSetApiKey {
+                provider, api_key, ..
+            } => {
+                let response = self
+                    .handle_auth_set_api_key(&command_id, &type_name, provider, api_key)
+                    .await;
+                (vec![response_line(&response)], false)
+            }
+            DaemonCommand::AuthLogout { provider, .. } => {
+                let response = self
+                    .handle_auth_logout(&command_id, &type_name, provider)
+                    .await;
+                (vec![response_line(&response)], false)
+            }
+            DaemonCommand::AuthLoginStart { provider, .. } => {
+                match self.provider_auth.start_login(provider, stream) {
+                    Ok(data) => {
+                        // The response goes out first on this connection's ordered
+                        // stream; the flow's auth_login_event frames follow it.
+                        let response = response_success(Some(&command_id), &type_name, Some(data));
+                        let _ = stream
+                            .send((vec![Outbound::Line(response_line(&response))], false))
+                            .await;
+                        (Vec::new(), false)
+                    }
+                    Err(message) => (
+                        vec![response_line(&response_failure(
+                            Some(&command_id),
+                            &type_name,
+                            &message,
+                            None,
+                        ))],
+                        false,
+                    ),
+                }
+            }
+            DaemonCommand::AuthLoginSubmit {
+                login_id, value, ..
+            } => (
+                vec![crate::provider_auth::login_command_response(
+                    &command_id,
+                    &type_name,
+                    self.provider_auth.submit(login_id, value),
+                )],
+                false,
+            ),
+            DaemonCommand::AuthLoginCancel { login_id, .. } => (
+                vec![crate::provider_auth::login_command_response(
+                    &command_id,
+                    &type_name,
+                    self.provider_auth.cancel(login_id),
+                )],
+                false,
+            ),
             DaemonCommand::AbortCompaction { .. } => {
                 // The supervisor answers the abort itself: a wedged worker must not turn
                 // the abort into its own 30s route timeout and a loader that never clears.

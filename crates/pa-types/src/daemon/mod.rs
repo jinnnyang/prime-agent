@@ -13,8 +13,11 @@ pub const DAEMON_PROTOCOL_NAME: &str = "prime-agent.daemon";
 pub const DAEMON_PROTOCOL_VERSION: u64 = 7;
 /// Revision 31 publishes `totalUsage` (own plus every descendant's spend, from the supervisor's
 /// usage ledger) on session rows and drops revision 30's `deletedDescendantUsage`.
-pub const DAEMON_SCHEMA_REVISION: u64 = 31;
-pub const DAEMON_SCHEMA_ID: &str = "protocol-7-schema-31-8a8a7105aeeb";
+// @fork-change: web-protocol | MODIFY | symbols=DAEMON_SCHEMA_REVISION,DAEMON_SCHEMA_ID | why=Additive protocol bump for the provider-auth commands and get_entry_payload | ref=base:ed568f8de
+/// Revision 32 (web-protocol fork extension) adds the `auth_*` provider-auth commands, the
+/// `auth_login_event` frame, and `get_entry_payload`.
+pub const DAEMON_SCHEMA_REVISION: u64 = 32;
+pub const DAEMON_SCHEMA_ID: &str = "protocol-7-schema-32-fa2c4ed32ed9";
 
 pub type DaemonClientId = String;
 pub type DaemonCommandId = String;
@@ -173,8 +176,9 @@ mod tests {
     fn protocol_constants_match_ts() {
         assert_eq!(DAEMON_PROTOCOL_NAME, "prime-agent.daemon");
         assert_eq!(DAEMON_PROTOCOL_VERSION, 7);
-        assert_eq!(DAEMON_SCHEMA_REVISION, 31);
-        assert_eq!(DAEMON_SCHEMA_ID, "protocol-7-schema-31-8a8a7105aeeb");
+        // @fork-change: web-protocol | MODIFY | symbols=protocol_constants_match_ts | why=Pin the bumped schema revision and id | ref=base:ed568f8de
+        assert_eq!(DAEMON_SCHEMA_REVISION, 32);
+        assert_eq!(DAEMON_SCHEMA_ID, "protocol-7-schema-32-fa2c4ed32ed9");
         assert_eq!(DAEMON_UPDATE_RESTART_FORMAT_VERSION, 1);
     }
 }
