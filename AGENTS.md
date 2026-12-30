@@ -154,3 +154,10 @@ Layering rules:
 - One marker covers one contiguous change block. A deletion marker stays at the deleted code's original position with one blank line before and after.
 - Do not add markers to Markdown, JSON, TOML, YAML, `.changes`, lockfiles, generated files, or other non-source files.
 - Run the fork branch annotation check before committing once the check script is available.
+## Branch rules: web-protocol
+
+- Every `.rs` source change in this branch carries a `// @fork-change: web-protocol | <OP> | symbols=<names> | why=<purpose> | ref=<source>` marker, updated with the code.
+- One marker covers one contiguous change block. A deletion marker stays at the deleted code's original position with one blank line before and after.
+- Do not add markers to Markdown, JSON, TOML, YAML, `.changes`, lockfiles, generated files, or other non-source files.
+- Run the fork branch annotation check before committing.
+
