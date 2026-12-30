@@ -528,6 +528,10 @@ impl Worker {
             if crate::snapshot_stream::wants_image_elision(&capabilities) {
                 crate::snapshot_stream::elide_snapshot_image_payloads(&mut messages);
             }
+            // @fork-change: web-protocol | ADD | symbols=Worker::handle_get_messages | why=Elide assistant thinking text for elide_snapshot_thinking clients | ref=base:ed568f8de
+            if crate::snapshot_stream::wants_thinking_elision(&capabilities) {
+                crate::snapshot_stream::elide_snapshot_thinking_payloads(&mut messages);
+            }
             return response_success(None, "get_messages", Some(json!({ "messages": messages })));
         };
         let Some(store) = core.store.as_ref() else {
@@ -547,6 +551,10 @@ impl Worker {
         };
         if crate::snapshot_stream::wants_image_elision(&capabilities) {
             crate::snapshot_stream::elide_snapshot_image_payloads(&mut rows.messages);
+        }
+        // @fork-change: web-protocol | ADD | symbols=Worker::handle_get_messages | why=Elide assistant thinking text on transcript pages for elide_snapshot_thinking clients | ref=base:ed568f8de
+        if crate::snapshot_stream::wants_thinking_elision(&capabilities) {
+            crate::snapshot_stream::elide_snapshot_thinking_payloads(&mut rows.messages);
         }
         response_success(
             None,

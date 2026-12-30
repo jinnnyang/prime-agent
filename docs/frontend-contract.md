@@ -70,6 +70,7 @@ On connect, the daemon sends `daemon_hello` containing `socketPath`, `protocol`,
 
 - Keys: `protocol`, `activeSessionId`, `snapshot` (`DaemonSessionSnapshot`), `replay` (`DaemonReplayInfo`), `lastEventSequence`, `lastEventCursor`, `client` (`{ id, capabilities }`), and `snapshotStream` (`{ id, messageCount, targetChunkBytes }`) when the transcript streams chunked.
 - `state` and `messages` appear at the top level only for a direct worker attach without `slim_attach`. The supervisor always routes attaches under a slim capability set, so through it `state`/`messages` live only inside `snapshot` (`snapshot.summary`, `snapshot.state`, `snapshot.messages`) whatever the client asked for. The client's own list is echoed in `client.capabilities`.
+- Client payload elision (snapshots and `get_messages` pages): with `elide_snapshot_images` a `toolResult` image/video payload travels as `data: ""` plus `elidedBytes` (images also keep `widthPx`/`heightPx`); with `elide_snapshot_thinking` an assistant `thinking` block travels as `thinking: ""` plus `elidedBytes`, its `thinkingSignature` kept and redacted blocks left intact. The daemon keeps the raw content: `get_entry_payload` returns it.
 - `snapshot`: `activeSessionId`, `summary`, `state`, `messages`, optional `sessionContext`, `sessionTree`, `lastEventSequence`, `lastEventCursor`, `parent`, `children`, and — on a `windowed_snapshot` attach — `historyBeforeEntryId` and `lastUserPromptMs`.
 - Under `chunked_snapshot`, `snapshot.messages` is `[]` in the reply and `snapshotStream.id` names the stream: `session_snapshot_begin` (`snapshotId` = `snapshotStream.id`, `purpose` = `attach` | `replacement` | `resync`, the `snapshot` header, `messageCount`, `targetChunkBytes`), then `session_snapshot_chunk` (`snapshotId`, `index`, `messages`) per chunk, then `session_snapshot_end` (`chunkCount`, `lastEventSequence`, `lastEventCursor`); a failure is `session_snapshot_failed` (`error`).
 - `replay`: `status` (`"complete"`, `"partial"`, or `"unavailable"`), `fromSequence`, `toSequence`, `fromCursor`, `toCursor`, `reason`.
@@ -96,11 +97,11 @@ On connect, the daemon sends `daemon_hello` containing `socketPath`, `protocol`,
 |---|---|---|---|
 | `get_state` | `activeSessionId` | `id` | Read current session state summary. |
 | `get_messages` | `activeSessionId` | `id`, `page`, `historyLeafId`, `capabilities` | Read display transcript. `page` (`TranscriptPage`) is `{"from":"end","before"?,"limit"}` or `{"from":"start","after"?,"until"?,"limit"}`; a paged reply is `{ messages, firstEntryId, lastEntryId, more, historyLeafId }` and a request on another branch fails with `History branch changed`. Without `page` the reply is `{ messages }` for the whole branch. |
-| `get_session_messages` | `activeSessionId`, `start`, `limit`, `roles` | `id`, `sessionFile` | Slice persisted branch rows by role glob (`start`, `limit`, `roles`). Rust-native extension (not in the TypeScript daemon): the reply is `{ messages: [{ index, id, message }], total }`; `id` is the row's entry id, and image payloads are always elided. |
+| `get_session_messages` | `activeSessionId`, `start`, `limit`, `roles` | `id`, `sessionFile` | Slice persisted branch rows by role glob (`start`, `limit`, `roles`). Rust-native extension (not in the TypeScript daemon): the reply is `{ messages: [{ index, id, message }], total }`; `id` is the row's entry id, and image and thinking payloads are always elided. |
 | `get_session_stats` | `activeSessionId` | `id` | Read token usage, cost, and context-window stats. |
 | `get_rlm_children` | `activeSessionId` | `id` | List direct RLM child subagents and live activity. |
 
-`get_messages` pages the display transcript: pass the `historyLeafId` from the previous reply back on the next page, and re-anchor (or restart the walk) if the reply fails with `History branch changed`. The reply's `messages` are `AgentMessage` rows without per-row entry ids — take ids from `get_session_messages` (its rows keep `id`). With `capabilities: ["elide_snapshot_images"]` image payloads in the reply are elided.
+`get_messages` pages the display transcript: pass the `historyLeafId` from the previous reply back on the next page, and re-anchor (or restart the walk) if the reply fails with `History branch changed`. The reply's `messages` are `AgentMessage` rows without per-row entry ids — take ids from `get_session_messages` (its rows keep `id`). With `capabilities: ["elide_snapshot_images"]` image payloads in the reply are elided; with `capabilities: ["elide_snapshot_thinking"]` assistant thinking text is elided the same way (empty `thinking` plus `elidedBytes`).
 
 ### Bash, heartbeats/cron, and controls
 
@@ -253,7 +254,7 @@ Rust-native web-protocol extensions: provider credential status, API-key writes,
 | `auth_login_start` | `provider` | `id` | Start an interactive OAuth login for `anthropic`, `github-copilot`, `openai-codex`, or `xai`; reply `{ loginId, provider }` on the requesting connection, then `auth_login_event` frames on that connection. |
 | `auth_login_submit` | `loginId`, `value` | `id` | Answer the login's pending prompt or manual-code input; reply `{ loginId, delivered }`. |
 | `auth_login_cancel` | `loginId` | `id` | Cancel a running login; reply `{ loginId }`. |
-| `get_entry_payload` | `activeSessionId`, `entryId` | `id` | Fetch one persisted entry's raw message: `{ entryId, message }` — the un-elided payload behind `elide_snapshot_images` (image/video data), or any other message content. |
+| `get_entry_payload` | `activeSessionId`, `entryId` | `id` | Fetch one persisted entry's raw message: `{ entryId, message }` — the un-elided payload behind `elide_snapshot_images` (image/video data) and `elide_snapshot_thinking` (assistant thinking text), or any other message content. |
 
 ### Worker recovery and direct transport
 

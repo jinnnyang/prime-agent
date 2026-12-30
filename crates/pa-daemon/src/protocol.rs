@@ -48,13 +48,14 @@ macro_rules! command_type_names {
     ($($variant:ident => $name:literal,)+) => {
         /// Command types the daemon recognizes (TS `DAEMON_COMMAND_TYPES` in TS
         /// declared order, followed by the Rust-native supervisor/worker frames).
-        pub const KNOWN_COMMAND_TYPES: &[&str] = &[$($name),+];
+        // @fork-change: web-protocol | MODIFY | symbols=KNOWN_COMMAND_TYPES | why=Register the two recognized command types the list omits so malformed bodies report Invalid, not Unknown | ref=base:ed568f8de
+        pub const KNOWN_COMMAND_TYPES: &[&str] = &[$($name),+, "factory_activity", "worker_idle_passivation"];
 
         #[must_use]
         pub fn command_type_name(command: &DaemonCommand) -> &'static str {
             match command {
                 $(DaemonCommand::$variant { .. } => $name,)+
-                // These two valid names remain outside the malformed-command membership table.
+                // Fork (web-protocol): both names are also in KNOWN_COMMAND_TYPES, so malformed bodies report Invalid.
                 DaemonCommand::WorkerIdlePassivation { .. } => "worker_idle_passivation",
                 DaemonCommand::FactoryActivity { .. } => "factory_activity",
             }
@@ -351,6 +352,8 @@ pub fn supported_client_capabilities() -> &'static [&'static str] {
         "chunked_snapshot",
         "client_owned_sessions",
         "elide_snapshot_images",
+        // @fork-change: web-protocol | ADD | symbols=supported_client_capabilities | why=Advertise the assistant thinking-text elision capability | ref=base:ed568f8de
+        "elide_snapshot_thinking",
         "windowed_snapshot",
     ]
 }

@@ -65,6 +65,14 @@ pub(crate) fn wants_image_elision(capabilities: &[String]) -> bool {
         .any(|cap| cap == "elide_snapshot_images")
 }
 
+// @fork-change: web-protocol | ADD | symbols=wants_thinking_elision | why=Gate the thinking-text elision behind the client's elide_snapshot_thinking capability | ref=base:ed568f8de
+/// True when the client asked for assistant thinking text to leave the snapshot (`elide_snapshot_thinking`).
+pub(crate) fn wants_thinking_elision(capabilities: &[String]) -> bool {
+    capabilities
+        .iter()
+        .any(|cap| cap == "elide_snapshot_thinking")
+}
+
 /// The attach snapshot's image-payload elision: a `toolResult` image block
 /// travels with its payload replaced by an empty string plus `elidedBytes` and
 /// `widthPx`/`heightPx`. The transcript's image rows are fallback-only metadata
@@ -110,6 +118,44 @@ pub(crate) fn elide_snapshot_image_payloads(messages: &mut [Value]) {
                 object.insert("heightPx".to_string(), json!(dimensions.height_px));
             }
             object.insert("data".to_string(), json!(""));
+        }
+    }
+}
+
+// @fork-change: web-protocol | ADD | symbols=elide_snapshot_thinking_payloads | why=Elide assistant thinking text from snapshots and pages, keeping its signature and size | ref=base:ed568f8de
+/// The attach snapshot's thinking-text elision: an assistant `thinking` block
+/// travels with its text replaced by an empty string plus `elidedBytes` (the
+/// removed text's byte length); `thinkingSignature` stays. Redacted blocks
+/// (a placeholder plus the encrypted signature) are left intact. The display
+/// transcript stops shipping full reasoning text per attach; the store keeps
+/// it and `get_entry_payload` serves the raw message.
+pub(crate) fn elide_snapshot_thinking_payloads(messages: &mut [Value]) {
+    for message in messages.iter_mut() {
+        if message.get("role").and_then(Value::as_str) != Some("assistant") {
+            continue;
+        }
+        let Some(content) = message.get_mut("content").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        for block in content.iter_mut() {
+            if block.get("type").and_then(Value::as_str) != Some("thinking")
+                || block.get("redacted").and_then(Value::as_bool) == Some(true)
+            {
+                continue;
+            }
+            let Some(thinking_chars) = block
+                .get("thinking")
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+                .map(str::len)
+            else {
+                continue;
+            };
+            let Some(object) = block.as_object_mut() else {
+                continue;
+            };
+            object.insert("elidedBytes".to_string(), json!(thinking_chars));
+            object.insert("thinking".to_string(), json!(""));
         }
     }
 }
@@ -465,6 +511,58 @@ mod tests {
             "slim_attach".to_string()
         ]));
         assert!(!wants_image_elision(&[]));
+    }
+
+    // @fork-change: web-protocol | ADD | symbols=the_thinking_elision_capability_is_the_gate,elision_empties_assistant_thinking_text_and_keeps_its_signature | why=Cover the thinking elision gate and its block-level shape | ref=base:ed568f8de
+    #[test]
+    fn the_thinking_elision_capability_is_the_gate() {
+        assert!(wants_thinking_elision(&[
+            "attach_snapshot".to_string(),
+            "elide_snapshot_thinking".to_string()
+        ]));
+        assert!(!wants_thinking_elision(&[
+            "attach_snapshot".to_string(),
+            "elide_snapshot_images".to_string()
+        ]));
+        assert!(!wants_thinking_elision(&[]));
+    }
+
+    #[test]
+    fn elision_empties_assistant_thinking_text_and_keeps_its_signature() {
+        let mut messages = vec![
+            json!({
+                "role": "assistant",
+                "content": [
+                    { "type": "thinking", "thinking": "deep thoughts", "thinkingSignature": "sig" },
+                    { "type": "thinking", "thinking": "hidden", "thinkingSignature": "enc", "redacted": true },
+                    { "type": "thinking", "thinking": "" },
+                    { "type": "text", "text": "answer" }
+                ],
+                "timestamp": 1
+            }),
+            json!({
+                "role": "user",
+                "content": [{ "type": "thinking", "thinking": "kept" }],
+                "timestamp": 0
+            }),
+        ];
+        elide_snapshot_thinking_payloads(&mut messages);
+        let content = &messages[0]["content"];
+        assert_eq!(content[0]["thinking"], json!(""));
+        assert_eq!(content[0]["elidedBytes"], json!("deep thoughts".len()));
+        assert_eq!(content[0]["thinkingSignature"], "sig");
+        assert_eq!(
+            content[1]["thinking"], "hidden",
+            "redacted blocks keep their placeholder"
+        );
+        assert!(content[1].get("elidedBytes").is_none());
+        assert_eq!(content[2]["thinking"], "");
+        assert!(content[2].get("elidedBytes").is_none());
+        assert_eq!(content[3], json!({ "type": "text", "text": "answer" }));
+        assert_eq!(
+            messages[1]["content"][0]["thinking"], "kept",
+            "non-assistant blocks are untouched"
+        );
     }
 
     #[test]

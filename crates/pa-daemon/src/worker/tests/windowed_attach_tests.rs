@@ -40,6 +40,18 @@ fn assistant_message(text: &str) -> Value {
     })
 }
 
+// @fork-change: web-protocol | ADD | symbols=thinking_assistant_message | why=Assistant thinking-block fixture for the thinking elision coverage | ref=base:ed568f8de
+fn thinking_assistant_message(thinking: &str) -> Value {
+    json!({
+        "role": "assistant",
+        "content": [
+            { "type": "thinking", "thinking": thinking, "thinkingSignature": "sig" },
+            { "type": "text", "text": "done" }
+        ],
+        "timestamp": 13u64,
+    })
+}
+
 fn image_tool_result_message() -> Value {
     json!({
         "role": "toolResult",
@@ -800,14 +812,17 @@ async fn get_entry_payload_returns_the_un_elided_message() {
         )
     });
     fixture.row(|prev, id| message_row(prev, id, &image_tool_result_message()));
+    let thinking_text = "deep thoughts about the task";
+    fixture.row(|prev, id| message_row(prev, id, &thinking_assistant_message(thinking_text)));
     std::fs::write(&path, &fixture.content).unwrap();
     let worker = worker_over(&dir, &path).await;
 
-    // The display transcript elides the toolResult image payload...
+    // The display transcript elides the toolResult image payload and the
+    // assistant thinking text for the capabilities the client asked for...
     let response = worker
         .dispatch(
             "get_messages",
-            &json!({ "capabilities": ["elide_snapshot_images"] }),
+            &json!({ "capabilities": ["elide_snapshot_images", "elide_snapshot_thinking"] }),
         )
         .await;
     assert!(response.success, "{response:?}");
@@ -816,8 +831,33 @@ async fn get_entry_payload_returns_the_un_elided_message() {
         .expect("messages array")
         .clone();
     assert_eq!(messages[1]["content"][1]["data"], "");
+    assert_eq!(messages[2]["content"][0]["thinking"], "");
+    assert_eq!(
+        messages[2]["content"][0]["elidedBytes"],
+        json!(thinking_text.len())
+    );
+    assert_eq!(messages[2]["content"][0]["thinkingSignature"], "sig");
 
-    // ...and get_entry_payload returns that entry's raw message.
+    // The attach snapshot elides thinking the same way...
+    let attached = attach(
+        &worker,
+        &[
+            "attach_snapshot",
+            "event_sequence",
+            "elide_snapshot_thinking",
+        ],
+    )
+    .await;
+    let snapshot_messages = attached["snapshot"]["messages"]
+        .as_array()
+        .expect("snapshot messages");
+    assert_eq!(snapshot_messages[2]["content"][0]["thinking"], "");
+    assert_eq!(
+        snapshot_messages[2]["content"][0]["elidedBytes"],
+        json!(thinking_text.len())
+    );
+
+    // ...and get_entry_payload returns each entry's raw message.
     let payload = worker
         .dispatch("get_entry_payload", &json!({ "entryId": "m0000002" }))
         .await;
@@ -826,6 +866,13 @@ async fn get_entry_payload_returns_the_un_elided_message() {
     assert_eq!(data["entryId"], "m0000002");
     assert_eq!(data["message"]["role"], "toolResult");
     assert_eq!(data["message"]["content"][1]["data"], "QUJDRA==");
+
+    let payload = worker
+        .dispatch("get_entry_payload", &json!({ "entryId": "m0000003" }))
+        .await;
+    assert!(payload.success, "{payload:?}");
+    let data = payload.data.expect("payload data");
+    assert_eq!(data["message"]["content"][0]["thinking"], thinking_text);
 
     let unknown = worker
         .dispatch("get_entry_payload", &json!({ "entryId": "missing" }))
