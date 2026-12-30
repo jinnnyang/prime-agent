@@ -241,6 +241,20 @@ Messages between sessions (agents) and the control of a session's agent-message 
 | `agent_messages_resume` | — | `id`, `activeSessionId` | Resume agent-message delivery (all live sessions, or `activeSessionId`). |
 | `agent_messages_clear` | `activeSessionId` | `id` | Clear the agent-message inbox of `activeSessionId`. |
 
+### Provider auth and entry payload
+
+Rust-native web-protocol extensions: provider credential status, API-key writes, logout, and interactive OAuth logins run in the supervisor (credential values stay in the agent-dir `auth.json` and never cross the wire); `get_entry_payload` runs in the session worker.
+
+| Command `type` | Required fields | Optional fields | Purpose |
+|---|---|---|---|
+| `auth_providers` | — | `id` | List provider auth rows: `{ providers: [{ id, name, authType, configured, source?, label? }] }` (`authType` is `"oauth"` or `"api_key"`; no credential values). |
+| `auth_set_api_key` | `provider`, `apiKey` | `id` | Store an API key credential for `provider`; reply `{ provider, configured: true }`. |
+| `auth_logout` | `provider` | `id` | Remove `provider`'s stored credential; reply `{ provider, configured }` (still configured when an env key remains). |
+| `auth_login_start` | `provider` | `id` | Start an interactive OAuth login for `anthropic`, `github-copilot`, `openai-codex`, or `xai`; reply `{ loginId, provider }` on the requesting connection, then `auth_login_event` frames on that connection. |
+| `auth_login_submit` | `loginId`, `value` | `id` | Answer the login's pending prompt or manual-code input; reply `{ loginId, delivered }`. |
+| `auth_login_cancel` | `loginId` | `id` | Cancel a running login; reply `{ loginId }`. |
+| `get_entry_payload` | `activeSessionId`, `entryId` | `id` | Fetch one persisted entry's raw message: `{ entryId, message }` — the un-elided payload behind `elide_snapshot_images` (image/video data), or any other message content. |
+
 ### Worker recovery and direct transport
 
 `retry_worker` is the manual recovery trigger for a stopped or unresponsive worker; `get_direct_worker_transport` mints a ticket for a direct worker connection that bypasses the supervisor route plane.
@@ -282,6 +296,7 @@ Messages between sessions (agents) and the control of a session's agent-message 
 | `session_detached` | `activeSessionId` | Client detached from session. |
 | `session_closed` | `activeSessionId`, `reason`, `meta` | Session closed. |
 | `session_event` | `activeSessionId`, `event`, `meta` | Live session stream event (see inner `event.type` below). |
+| `auth_login_event` | `loginId`, `provider`, `kind`, `url`?, `instructions`?, `message`?, `placeholder`?, `allowEmpty`? | One OAuth login's progress, written only to the connection that called `auth_login_start`: `kind` is `auth_url`, `prompt`, `progress`, `complete`, `error`, or `cancelled`. |
 | `session_list_item` | `id`, `command`, `activeSessionId`, `session` | One saved-session row streamed before the `list_saved_sessions` response; `session` is the saved-session summary. |
 | `session_list_progress` | `id`, `command`, `activeSessionId`, `loaded`, `total` | Progress counter for the streamed saved-session page. |
 | `side_question_event` | `activeSessionId`, `event` | Side-question answer update: `event` is `{ id, question, answer, status }` with `status` one of `running`, `complete`, `cancelled`, `error` and an optional `errorMessage`. |

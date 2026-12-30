@@ -1396,6 +1396,72 @@ pub enum DaemonCommand {
         #[serde(flatten)]
         rest: JsonMap,
     },
+    // @fork-change: web-protocol | ADD | symbols=DaemonCommand::AuthProviders,AuthSetApiKey,AuthLogout,AuthLoginStart,AuthLoginSubmit,AuthLoginCancel | why=Provider auth commands for web clients (credential status, API key write, logout, and interactive OAuth login) | ref=base:ed568f8de
+    /// Rust-native (`web-protocol`): list provider credential rows without secrets.
+    /// Supervisor-owned control-plane command: credentials live in the shared
+    /// agent-dir `auth.json`, not in one session.
+    AuthProviders {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        #[serde(flatten)]
+        rest: JsonMap,
+    },
+    /// Rust-native (`web-protocol`): store one provider's API key credential.
+    AuthSetApiKey {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        provider: String,
+        api_key: String,
+        #[serde(flatten)]
+        rest: JsonMap,
+    },
+    /// Rust-native (`web-protocol`): remove one provider's stored credential.
+    AuthLogout {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        provider: String,
+        #[serde(flatten)]
+        rest: JsonMap,
+    },
+    /// Rust-native (`web-protocol`): start an interactive OAuth login for one
+    /// provider; progress streams as `auth_login_event` frames on the
+    /// connection that started it.
+    AuthLoginStart {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        provider: String,
+        #[serde(flatten)]
+        rest: JsonMap,
+    },
+    /// Rust-native (`web-protocol`): answer the login's pending prompt or manual
+    /// code input.
+    AuthLoginSubmit {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        login_id: String,
+        value: String,
+        #[serde(flatten)]
+        rest: JsonMap,
+    },
+    /// Rust-native (`web-protocol`): cancel one running login.
+    AuthLoginCancel {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        login_id: String,
+        #[serde(flatten)]
+        rest: JsonMap,
+    },
+    // @fork-change: web-protocol | ADD | symbols=DaemonCommand::GetEntryPayload | why=Entry payload fetch (un-elided message by entry id) for images elided from snapshots | ref=base:ed568f8de
+    /// Rust-native (`web-protocol`): one persisted entry's raw message by id — the
+    /// un-elided payload behind `elide_snapshot_images`.
+    GetEntryPayload {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        active_session_id: String,
+        entry_id: String,
+        #[serde(flatten)]
+        rest: JsonMap,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

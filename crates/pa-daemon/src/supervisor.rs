@@ -271,6 +271,9 @@ pub struct Supervisor {
     /// use). Each scan prunes entries for records it no longer projects,
     /// so the cache holds exactly the records the page still lists.
     pub(crate) factory_records: std::sync::Arc<factory_overview::FactoryRecordsCache>,
+    // @fork-change: web-protocol | ADD | symbols=Supervisor::provider_auth | why=Hold the provider-auth login flows and the shared agent dir | ref=base:ed568f8de
+    /// The provider-auth hub (`auth_*` commands): running login flows by id.
+    pub(crate) provider_auth: Arc<crate::provider_auth::ProviderAuthHub>,
 }
 
 impl Supervisor {
@@ -315,6 +318,10 @@ impl Supervisor {
             &options.agent_dir,
             Arc::clone(&rlm_ledger),
         ));
+        // @fork-change: web-protocol | ADD | symbols=Supervisor::new | why=Build the provider-auth hub from the agent dir | ref=base:ed568f8de
+        let provider_auth = Arc::new(crate::provider_auth::ProviderAuthHub::new(
+            options.agent_dir.clone(),
+        ));
         Ok(Supervisor {
             options,
             descriptor_dir,
@@ -356,6 +363,7 @@ impl Supervisor {
             compaction_journal: std::sync::Mutex::new(None),
             factory_live: std::sync::Mutex::new(factory_overview::FactoryLiveCache::default()),
             factory_records: std::sync::Arc::new(factory_overview::FactoryRecordsCache::default()),
+            provider_auth,
         })
     }
 

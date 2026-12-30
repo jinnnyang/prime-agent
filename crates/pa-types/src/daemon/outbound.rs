@@ -302,6 +302,27 @@ pub enum DaemonOutbound {
         #[serde(flatten)]
         rest: JsonMap,
     },
+    // @fork-change: web-protocol | ADD | symbols=DaemonOutbound::AuthLoginEvent | why=Stream provider OAuth login progress to the requesting web connection | ref=base:ed568f8de
+    /// Rust-native (`web-protocol`): one supervisor-run provider OAuth login's progress,
+    /// written to the connection that called `auth_login_start`. `kind` is `auth_url`,
+    /// `prompt`, `progress`, `complete`, `error`, or `cancelled`.
+    AuthLoginEvent {
+        login_id: String,
+        provider: String,
+        kind: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        instructions: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        placeholder: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        allow_empty: Option<bool>,
+        #[serde(flatten)]
+        rest: JsonMap,
+    },
     RosterUpdate {
         changed: Value,
         #[serde(default, skip_serializing_if = "Option::is_none")]

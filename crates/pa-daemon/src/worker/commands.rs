@@ -17,10 +17,12 @@ impl Worker {
         // Cancellation is deliberately excluded: it must reach the live turn immediately.
         let history_page = command_type == "get_messages"
             && transcript_page(payload).is_some_and(|page| page.reads_history());
+        // @fork-change: web-protocol | MODIFY | symbols=Worker::dispatch | why=Hydrate the store before get_entry_payload reads a historical entry | ref=base:ed568f8de
         if history_page
             || matches!(
                 command_type,
-                "get_session_tree"
+                "get_entry_payload"
+                    | "get_session_tree"
                     | "get_context_tree"
                     | "get_user_messages_for_forking"
                     | "set_session_entry_label"
@@ -69,6 +71,8 @@ impl Worker {
             "get_state" => self.handle_get_state(payload),
             "get_messages" => self.handle_get_messages(payload),
             "get_session_messages" => self.handle_get_session_messages(payload).await,
+            // @fork-change: web-protocol | ADD | symbols=Worker::dispatch | why=Dispatch the entry payload fetch | ref=base:ed568f8de
+            "get_entry_payload" => self.handle_get_entry_payload(payload),
             "get_session_header" => self.handle_get_session_header(),
             "get_session_stats" => self.handle_get_session_stats(),
             "get_model_catalog" => self.handle_get_model_catalog(),
@@ -600,6 +604,39 @@ impl Worker {
             return response_failure(None, NAME, "Session history is unavailable", None);
         };
         response_success(None, NAME, Some(slice.into_reply()))
+    }
+
+    // @fork-change: web-protocol | ADD | symbols=Worker::handle_get_entry_payload | why=Serve one persisted entry's raw un-elided message by entry id | ref=base:ed568f8de
+    fn handle_get_entry_payload(&self, payload: &Value) -> DaemonResponse {
+        const NAME: &str = "get_entry_payload";
+        if let Err(response) = self.require_created(NAME) {
+            return response;
+        }
+        let Some(entry_id) = payload.get("entryId").and_then(Value::as_str) else {
+            return response_failure(None, NAME, "entryId is required", None);
+        };
+        let core = self.core.lock().unwrap();
+        let Some(store) = core.store.as_ref() else {
+            return response_failure(None, NAME, "Session history is unavailable", None);
+        };
+        let Some(entry) = store.entry(entry_id) else {
+            return response_failure(None, NAME, &format!("Unknown entry: {entry_id}"), None);
+        };
+        // The display row's raw wire message, before `elide_snapshot_images`
+        // strips image payloads: the client asks for one entry's real bytes.
+        let Some(message) = crate::session_store::entry_message(entry) else {
+            return response_failure(
+                None,
+                NAME,
+                &format!("Entry has no message payload: {entry_id}"),
+                None,
+            );
+        };
+        response_success(
+            None,
+            NAME,
+            Some(json!({ "entryId": entry_id, "message": message.into_owned() })),
+        )
     }
 
     /// Load a windowed store's full history in place; a full store stays as it is.

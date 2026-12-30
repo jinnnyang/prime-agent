@@ -46,6 +46,8 @@ pub fn command_plane(command_type: &str) -> DaemonCommandPlane {
         | "get_state"
         | "get_connection_state"
         | "get_messages"
+        // @fork-change: web-protocol | MODIFY | symbols=command_plane | why=Entry payload fetch is a session-plane worker command | ref=base:ed568f8de
+        | "get_entry_payload"
         | "get_rlm_children"
         | "get_semantic_edges"
         | "get_session_stats"
@@ -131,6 +133,9 @@ const READ_ONLY_DAEMON_COMMANDS: &[&str] = &[
     "get_state",
     "get_connection_state",
     "get_messages",
+    // @fork-change: web-protocol | MODIFY | symbols=READ_ONLY_DAEMON_COMMANDS | why=Provider auth listing and entry payload reads are read-only commands | ref=base:ed568f8de
+    "auth_providers",
+    "get_entry_payload",
     "get_session_messages",
     "get_rlm_children",
     "get_semantic_edges",

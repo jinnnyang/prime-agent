@@ -23,11 +23,12 @@ fn supervisor_end_to_end_scripted_session_lifecycle() {
             "name": "prime-agent.daemon", "version": 7
         })
     );
+    // @fork-change: web-protocol | MODIFY | symbols=handshake_hello_snapshot | why=Pin the bumped schema id after the web-protocol schema revision | ref=base:ed568f8de
     assert_eq!(
         hello["schemaId"]
             .as_str()
             .map(std::string::ToString::to_string),
-        Some("protocol-7-schema-31-8a8a7105aeeb".to_string())
+        Some("protocol-7-schema-32-fa2c4ed32ed9".to_string())
     );
     assert!(hello["supervisorOwnerToken"].is_string());
     assert!(hello["supervisorProcessStartId"]
