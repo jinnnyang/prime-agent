@@ -25,7 +25,7 @@ Rebase update (2026-12-30, later the same day): upstream gained 7 commits (`06a1
 | `support-android-termux` | `271e852f5` | rebased onto `ed568f8de` |
 | `redteam-posture` | `8b993e73f` | rebased onto `ed568f8de` |
 | `refactor/plan-docs` | `f1c150215` | this document |
-| `integration` | `c5aac15cb` | stale rebuild leftover from the sync-upstream-8 era; delete |
+| `integration` | (deleted) | stale sync-upstream-8 rebuild leftover at `c5aac15cb`, deleted |
 | releases/tags | `nightly`, `v0.12.0`-`v0.12.4`, `v0.12.5-beta.*` | owned by the old fork-release automation, all pointing into old main history |
 
 ## Merge order
@@ -73,7 +73,7 @@ All nine are text/policy conflicts (rule lists, README/Makefile wiring, prompt-l
 
 1. Record the old `main` tip `859afe59a` in this document (rollback anchor), then push the rebuilt branch as `main` with `--force-with-lease=main:859afe59a`.
 2. Flip the GitHub default branch `upstream-main` -> `main` (`gh repo edit --default-branch main`).
-3. Keep `old-main` and rename the old tip history if needed; delete the stale `integration` branch (`c5aac15cb`).
+3. Keep `old-main` and rename the old tip history if needed. (The stale `integration` branch was already deleted.)
 4. Tags/releases: leave the existing `v0.12.x`/`nightly` tags untouched (they document the old line; deleting releases breaks tarball links). The new release automation on rebuilt `main` starts its own version line going forward.
 
 Rollback: the rebuilt `main` is additive history; restoring the default branch to `upstream-main` and force-pushing `main` back to `859afe59a` reverts everything.
@@ -81,5 +81,4 @@ Rollback: the rebuilt `main` is additive history; restoring the default branch t
 ## Cleanup after cutover
 
 - Write `docs/fork/branch-dependencies.mmd` (the dependency graph of the nine branches) on `refactor/plan-docs`.
-- Delete stale `integration`.
 - Re-verify: clone the repo fresh, `cargo build`, run one command to confirm the composed binary works from a clean checkout.
