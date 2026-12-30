@@ -118,6 +118,10 @@ impl Worker {
         if crate::snapshot_stream::wants_image_elision(&client_capabilities) {
             crate::snapshot_stream::elide_snapshot_image_payloads(&mut messages);
         }
+        // @fork-change: web-protocol | ADD | symbols=Worker::handle_attach | why=Elide assistant thinking text for elide_snapshot_thinking clients | ref=base:ed568f8de
+        if crate::snapshot_stream::wants_thinking_elision(&client_capabilities) {
+            crate::snapshot_stream::elide_snapshot_thinking_payloads(&mut messages);
+        }
         let state = Self::connection_state_locked(&core, connection_inputs);
         let last_event_sequence = core.last_event_sequence;
         let generation = core.generation.clone();

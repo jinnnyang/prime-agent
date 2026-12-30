@@ -430,6 +430,11 @@ const WIRE_FIXTURES: &[(&str, &str)] = &[
         "search_session_content",
         r#"{"type": "search_session_content", "query": "backoff"}"#,
     ),
+    // @fork-change: web-protocol | ADD | symbols=WIRE_FIXTURES | why=Cover the previously unregistered factory-activity command type | ref=base:ed568f8de
+    (
+        "factory_activity",
+        r#"{"type": "factory_activity", "activeSessionId": "sess", "action": "graph"}"#,
+    ),
     // @fork-change: web-protocol | ADD | symbols=WIRE_FIXTURES | why=Cover the provider-auth and entry-payload command types in the breadth fixtures | ref=base:ed568f8de
     ("auth_providers", r#"{"type": "auth_providers"}"#),
     (
@@ -502,18 +507,21 @@ fn unknown_type_keeps_the_ts_error_string() {
     );
     assert!(!error.is_unknown_command());
 
+    // @fork-change: web-protocol | DELETE | symbols=unknown_type_keeps_the_ts_error_string | why=Registered factory_activity and worker_idle_passivation report malformed bodies as Invalid, not Unknown | ref=base:ed568f8de
+}
+
+// @fork-change: web-protocol | ADD | symbols=malformed_factory_activity_and_idle_passivation_are_invalid | why=The newly registered command types report malformed bodies as Invalid instead of Unknown | ref=base:ed568f8de
+#[test]
+fn malformed_factory_activity_and_idle_passivation_are_invalid() {
     for type_name in ["factory_activity", "worker_idle_passivation"] {
-        let line = serde_json::json!({
-            "type": "command",
-            "id": "c3",
-            "protocol": {"name": "prime-agent.daemon", "version": 7},
-            "command": {"type": type_name},
-        })
-        .to_string();
+        let line = format!(
+            r#"{{"type":"command","id":"c1","protocol":{{"name":"prime-agent.daemon","version":7}},"command":{{"type":"{type_name}"}}}}"#
+        );
         let error = parse_daemon_command_line(&line).unwrap_err();
         assert_eq!(
             error.to_string(),
-            format!("Unknown daemon command: {type_name}")
+            format!("Invalid daemon command: malformed {type_name} command")
         );
+        assert!(!error.is_unknown_command());
     }
 }

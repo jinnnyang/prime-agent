@@ -122,8 +122,9 @@ pub struct SessionMessages {
 }
 
 impl SessionMessages {
+    // @fork-change: web-protocol | MODIFY | symbols=SessionMessages::into_reply | why=Elide assistant thinking text from the session-message rows as well as the image payloads | ref=base:ed568f8de
     /// The `get_session_messages` reply `{messages: [{index, id, message}], total}`,
-    /// snapshot image payloads left out.
+    /// snapshot image and thinking payloads left out.
     #[must_use]
     pub fn into_reply(self) -> Value {
         let messages: Vec<Value> = self
@@ -131,6 +132,9 @@ impl SessionMessages {
             .into_iter()
             .map(|(index, id, mut message)| {
                 crate::snapshot_stream::elide_snapshot_image_payloads(std::slice::from_mut(
+                    &mut message,
+                ));
+                crate::snapshot_stream::elide_snapshot_thinking_payloads(std::slice::from_mut(
                     &mut message,
                 ));
                 json!({ "index": index, "id": id, "message": message })
