@@ -55,6 +55,43 @@ impl AgentSessionEngine {
         engine.bash_activity(action, activity_id, lines).await
     }
 
+    // @fork-change: web-protocol | ADD | symbols=AgentSessionEngine::execute_user_python_cell,AgentSessionEngine::list_python_namespace_names | why=Expose user Python cell execution and kernel variable listing to workers | ref=base:ed568f8de
+    /// Execute a user-authored Python cell in this session's shared kernel.
+    /// The session (and kernel) builds on first use, like a prompt read.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when model resolution or session build fails, or the
+    /// kernel request itself fails.
+    pub async fn execute_user_python_cell(
+        &self,
+        code: &str,
+        signal: Option<pa_core::kernel::cancellation::AbortSignal>,
+    ) -> anyhow::Result<Value> {
+        let model = self.resolve_model()?;
+        self.ensure_core_session_async(&model).await?;
+        let engine = self
+            .session
+            .lock()
+            .await
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!(pa_types::daemon::KERNEL_NOT_RUNNING_MESSAGE))?;
+        engine.execute_user_python_cell(code, signal).await
+    }
+
+    /// Live kernel namespace variable names; `None` when no session or kernel
+    /// is running. Never builds the session or boots the kernel.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a running kernel fails to answer the listing.
+    pub async fn list_python_namespace_names(&self) -> anyhow::Result<Option<Vec<String>>> {
+        let Some(engine) = self.session.lock().await.clone() else {
+            return Ok(None);
+        };
+        engine.list_python_namespace_names(None).await
+    }
+
     /// One factory activity over this session's kernel (the `/factory`
     /// view's lane). Only the machines page's drill-in (`library` with a
     /// machine name; the worker answers the list itself) builds the core

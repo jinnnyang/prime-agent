@@ -198,6 +198,10 @@ command_type_names! {
     AuthLoginSubmit => "auth_login_submit",
     AuthLoginCancel => "auth_login_cancel",
     GetEntryPayload => "get_entry_payload",
+    // @fork-change: web-protocol | ADD | symbols=KNOWN_COMMAND_TYPES,command_type_name | why=Declare the direct Python cell, cancellation, and namespace listing command types | ref=base:ed568f8de
+    ExecutePythonCell => "execute_python_cell",
+    StopPythonCell => "stop_python_cell",
+    ListPythonNames => "list_python_names",
 }
 
 /// Parsed client command envelope.
@@ -746,6 +750,16 @@ pub fn command_active_session_id(command: &DaemonCommand) -> Option<&str> {
         }
         // @fork-change: web-protocol | ADD | symbols=command_active_session_id | why=Route get_entry_payload to its session worker | ref=base:ed568f8de
         | DaemonCommand::GetEntryPayload {
+            active_session_id, ..
+        }
+        // @fork-change: web-protocol | ADD | symbols=command_active_session_id | why=Route the direct Python cell commands to their session worker | ref=base:ed568f8de
+        | DaemonCommand::ExecutePythonCell {
+            active_session_id, ..
+        }
+        | DaemonCommand::StopPythonCell {
+            active_session_id, ..
+        }
+        | DaemonCommand::ListPythonNames {
             active_session_id, ..
         }
         | DaemonCommand::GetRlmChildren {

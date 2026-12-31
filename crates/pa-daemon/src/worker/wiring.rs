@@ -554,6 +554,8 @@ impl Worker {
             exports,
             acp_mcp: std::sync::Arc::new(std::sync::Mutex::new(acp_mcp)),
             user_bash,
+            // @fork-change: web-protocol | ADD | symbols=Worker::new | why=Initialize the in-flight user Python cell cancellation map | ref=base:ed568f8de
+            user_python_cells: std::sync::Mutex::new(std::collections::HashMap::new()),
             roster_pushes,
             agent_messages: crate::agent_message_ingest::AgentMessageIngest::new(),
             input_pauses,

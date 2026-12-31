@@ -1384,6 +1384,60 @@ impl SessionEngine {
             .ok_or_else(|| anyhow::anyhow!("Kernel is not running"))?;
         manager.bash_activity(action, activity_id, lines).await
     }
+
+    // @fork-change: web-protocol | ADD | symbols=SessionEngine::execute_user_python_cell,SessionEngine::list_python_namespace_names | why=Run direct user Python cells and browse kernel namespace names for the web client | ref=base:ed568f8de
+    /// Execute one user-authored Python cell directly in this session's
+    /// shared kernel: no model turn, no wait budget, and no auto-background.
+    /// The caller's signal interrupts the cell; returning only when it
+    /// settles (or the kernel stops). The wire details carry the same
+    /// settled fields as a `python_repl` tool result plus raw rich displays.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when kernel startup fails, the signal aborts before
+    /// start, or the kernel request itself fails.
+    pub async fn execute_user_python_cell(
+        &self,
+        code: &str,
+        signal: Option<crate::kernel::cancellation::AbortSignal>,
+    ) -> anyhow::Result<serde_json::Value> {
+        let manager = self.provisioner.ensure(None, signal.clone()).await?;
+        let result = manager
+            .execute(
+                code,
+                crate::kernel::shared::ExecuteOptions {
+                    signal,
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let kernel_restarted = self.provisioner.take_kernel_restart_note();
+        let result = crate::session_engine::runtime_wiring::convert_execute_result(result);
+        Ok(crate::tools::ipython::user_python_cell_details(
+            &result,
+            kernel_restarted,
+        ))
+    }
+
+    /// Live user-defined names in this session's kernel namespace. `None`
+    /// when no kernel is running (browsing never boots one).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a running kernel fails to answer the listing.
+    pub async fn list_python_namespace_names(
+        &self,
+        signal: Option<crate::kernel::cancellation::AbortSignal>,
+    ) -> anyhow::Result<Option<Vec<String>>> {
+        if !self.provisioner.has_running_kernel() {
+            return Ok(None);
+        }
+        self.provisioner
+            .list_namespace_names(signal)
+            .await
+            .map(Some)
+            .ok_or_else(|| anyhow::anyhow!("Failed to list Python namespace names"))
+    }
 }
 
 #[cfg(test)]

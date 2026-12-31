@@ -1462,6 +1462,38 @@ pub enum DaemonCommand {
         #[serde(flatten)]
         rest: JsonMap,
     },
+    // @fork-change: web-protocol | ADD | symbols=DaemonCommand::ExecutePythonCell,DaemonCommand::StopPythonCell,DaemonCommand::ListPythonNames | why=Direct user Python cells, cancellation, and namespace listing for the web client | ref=base:ed568f8de
+    /// Rust-native (`web-protocol`): run one user-authored Python cell in the
+    /// session's shared kernel; response is the settled cell details.
+    ExecutePythonCell {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        active_session_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cell_id: Option<String>,
+        code: String,
+        #[serde(flatten)]
+        rest: JsonMap,
+    },
+    /// Rust-native (`web-protocol`): abort one in-flight user Python cell by
+    /// its client-supplied `cellId`.
+    StopPythonCell {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        active_session_id: String,
+        cell_id: String,
+        #[serde(flatten)]
+        rest: JsonMap,
+    },
+    /// Rust-native (`web-protocol`): list live user-defined kernel variable
+    /// names without booting an idle kernel.
+    ListPythonNames {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        active_session_id: String,
+        #[serde(flatten)]
+        rest: JsonMap,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

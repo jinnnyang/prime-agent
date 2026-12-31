@@ -209,6 +209,13 @@ pub struct Worker {
     /// The user-bash slot (`execute_bash` / `execute_bash_and_wait` /
     /// `abort_bash`): one command runs at a time, killed on abort.
     pub(crate) user_bash: std::sync::Arc<crate::user_bash::UserBash>,
+    // @fork-change: web-protocol | ADD | symbols=Worker::user_python_cells | why=Track in-flight user Python cells by client id for cancellation | ref=base:ed568f8de
+    /// In-flight user Python cells by client-supplied cell id: the stop
+    /// signal each `execute_python_cell` waits on. Removed when the cell
+    /// settles; `stop_python_cell` cancels and removes the entry.
+    pub(crate) user_python_cells: std::sync::Mutex<
+        std::collections::HashMap<String, pa_core::kernel::cancellation::AbortSignal>,
+    >,
     /// The coalescing roster push queue shared with the turn runner: the
     /// awaited bash handler enqueues the run-settle flush.
     pub(crate) roster_pushes: crate::roster_activity::RosterPushQueue,

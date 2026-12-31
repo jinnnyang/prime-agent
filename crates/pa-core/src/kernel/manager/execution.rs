@@ -281,6 +281,9 @@ impl Inner {
                 diffs: (!buffers.diffs.is_empty()).then(|| std::mem::take(&mut buffers.diffs)),
                 attachments: (!buffers.attachments.is_empty())
                     .then(|| std::mem::take(&mut buffers.attachments)),
+                // @fork-change: web-protocol | ADD | symbols=Inner::resolve_execution | why=Forward collected rich displays into the execute result | ref=base:ed568f8de
+                displays: (!buffers.displays.is_empty())
+                    .then(|| std::mem::take(&mut buffers.displays)),
                 sent_agent_messages: (!buffers.sent_agent_messages.is_empty())
                     .then(|| std::mem::take(&mut buffers.sent_agent_messages)),
                 bash_commands: buffers.bash_commands.take(),

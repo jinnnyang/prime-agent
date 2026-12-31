@@ -77,6 +77,8 @@ pub(crate) mod peer_tickets;
 pub(crate) mod persistent_shells;
 pub mod platform;
 pub mod prompt_admission;
+// @fork-change: web-protocol | ADD | symbols=python_cells | why=Register the direct user Python cell command module | ref=base:ed568f8de
+pub(crate) mod python_cells;
 // @fork-change: web-protocol | ADD | symbols=provider_auth | why=Register the supervisor-side provider auth module | ref=base:ed568f8de
 pub mod protocol;
 pub(crate) mod provider_auth;

@@ -72,6 +72,11 @@ pub const KERNEL_STDERR_LOG_BUDGET_MARKER: &str = "[stderr log budget exhausted]
 /// display emit. The `attach-image` skill caps its own images well under this.
 pub const MAX_ATTACHMENT_DATA_CHARS: usize = 10_000_000;
 
+// @fork-change: web-protocol | ADD | symbols=INTERNAL_DISPLAY_MIME_PREFIX | why=Identify the host-internal MIME namespace excluded from user rich displays | ref=base:ed568f8de
+/// Prefix of the host-internal MIME namespace: display entries under it are
+/// consumed by the host (diffs, attachments, activity) and never forwarded as
+/// user rich displays.
+pub const INTERNAL_DISPLAY_MIME_PREFIX: &str = "application/vnd.prime-agent.";
 /// MIME tag the `edit` skill emits diff payloads under.
 pub const DIFF_DISPLAY_MIME: &str = "application/vnd.prime-agent.diff+json";
 /// MIME tag the `attach-image` skill emits media payloads under.
@@ -226,6 +231,10 @@ pub struct ExecuteResult {
     pub diffs: Option<Vec<KernelDiffDisplay>>,
     /// Media attachments emitted via display events, in order.
     pub attachments: Option<Vec<KernelAttachment>>,
+    // @fork-change: web-protocol | ADD | symbols=ExecuteResult | why=Carry arbitrary emit MIME payloads on execute results | ref=base:ed568f8de
+    /// Rich display payloads from `emit()` (non-internal MIME types), in order:
+    /// each entry is `{mime, data}` with the `emit()` payload preserved verbatim.
+    pub displays: Option<Vec<serde_json::Value>>,
     /// Agent messages sent from this cell, in order.
     pub sent_agent_messages: Option<Vec<KernelSentAgentMessage>>,
     /// The `bash()` commands this cell started, summarized for display.
