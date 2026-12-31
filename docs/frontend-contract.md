@@ -112,6 +112,9 @@ On connect, the daemon sends `daemon_hello` containing `socketPath`, `protocol`,
 | `list_kernel_bash` | `activeSessionId` | `id` | List background `bash()` jobs owned by the session's `python_repl` kernel. |
 | `tail_kernel_bash` | `activeSessionId`, `activityId` | `id`, `lines` | Tail output of one kernel background bash job. |
 | `kill_kernel_bash` | `activeSessionId`, `activityId` | `id` | Terminate one kernel background bash job. |
+| `execute_python_cell` | `activeSessionId`, `code` | `id`, `cellId` | Run a user-authored Python cell in the session's shared kernel and answer when it settles. `cellId` is the cancellation key for `stop_python_cell` (generated when omitted and echoed in the reply). The reply is the settled cell details: `status` (`ok` / `error` / `aborted`), `kernelRestarted`, `durationMs`, optional `stdout` / `stderr` / `result` / `error`, `displays` (`[{ mime, data }]` from `emit()`, in order, excluding internal `application/vnd.prime-agent.*` entries), `attachments` (`[{ mimeType, data, path?, bytes }]` with base64 payloads), plus the settled `diffs`, `bashCommands`, `sentAgentMessages`, `transcriptReads`, `inboxMessages`, and `backgroundOutput` fields. |
+| `stop_python_cell` | `activeSessionId`, `cellId` | `id` | Cancel an in-flight `execute_python_cell`; reply `{ cellId, stopped }` (`stopped: false` when the cell already settled). |
+| `list_python_names` | `activeSessionId` | `id` | List live user-defined kernel variable names without booting an idle kernel. Reply `{ running, names }` (`running: false`, empty `names` when no kernel is running). |
 | `list_persistent_shells` | — | `id` | List persistent background shells across sessions. |
 | `cron_list` | — | `id`, `activeSessionId`, `includeInactive` | List scheduled cron jobs. |
 | `cron_add` | `activeSessionId`, `schedule`, `prompt` | `id`, `promoteOwnedSession` | Create a scheduled cron job. |
@@ -307,7 +310,7 @@ Rust-native web-protocol extensions: provider credential status, API-key writes,
 Frontends render streaming chat, reasoning blocks (`content[].type == "thinking"`), `python_repl` cells, bash streams, and subagent updates from `session_event.event`:
 
 - **Turns & messages (text + reasoning):** `agent_start`, `agent_end`, `turn_start`, `turn_end`, `message_start`, `message_update`, `message_end`, `session_action_update`.
-- **Tool calls (`python_repl` and built-ins):** `tool_execution_start`, `tool_execution_update`, `tool_execution_end`.
+- **Tool calls (`python_repl` and built-ins):** `tool_execution_start`, `tool_execution_update`, `tool_execution_end`. Python cell details carry `displays: [{ mime, data }]` for rich `emit()` payloads (non-internal MIME types, in emit order).
 - **Interactive bash:** `bash_start`, `bash_output`, `bash_end`.
 - **Compaction, retries, and refinement:** `compaction_start`, `compaction_summary_delta`, `compaction_end`, `auto_retry_start`, `auto_retry_end`, `refine_complete`, `refine_failed`.
 - **Session info, service tier, and goals:** `session_info_changed` (`{ name }`), `service_tier_changed` (`{ serviceTier }`), `goal_update` (`{ goal }`).

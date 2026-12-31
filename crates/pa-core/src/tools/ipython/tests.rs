@@ -114,6 +114,8 @@ fn settled_cell_details_records_image_and_video_attachments() {
                 path: None,
             },
         ],
+        // @fork-change: web-protocol | ADD | symbols=settled_cell_details_records_image_and_video_attachments | why=Cover rich display forwarding on settled cell details | ref=base:ed568f8de
+        displays: vec![json!({ "mime": "text/html", "data": "<b>x</b>" })],
         ..ExecuteResult::default()
     };
     settled_cell_details(&mut details, &result);
@@ -123,6 +125,39 @@ fn settled_cell_details_records_image_and_video_attachments() {
             { "mimeType": "image/png", "path": "/tmp/plot.png", "bytes": 3 },
             { "mimeType": "video/mp4", "bytes": 6 },
         ])
+    );
+    // @fork-change: web-protocol | ADD | symbols=settled_cell_details_records_image_and_video_attachments | why=Assert rich displays are preserved on settled cell details | ref=base:ed568f8de
+    assert_eq!(
+        details["displays"],
+        json!([{ "mime": "text/html", "data": "<b>x</b>" }])
+    );
+}
+
+// @fork-change: web-protocol | ADD | symbols=user_python_cell_details_include_attachment_data | why=Cover the user cell details shape with displays and attachment payloads | ref=base:ed568f8de
+#[test]
+fn user_python_cell_details_include_attachment_data() {
+    let result = ExecuteResult {
+        status: ExecuteStatus::Ok,
+        stdout: "hi".to_string(),
+        duration_ms: Some(12),
+        attachments: vec![KernelAttachment {
+            mime_type: "image/png".to_string(),
+            data: "AAAA".to_string(),
+            path: None,
+        }],
+        displays: vec![json!({ "mime": "application/json", "data": { "ok": true } })],
+        ..ExecuteResult::default()
+    };
+    assert_eq!(
+        user_python_cell_details(&result, true),
+        json!({
+            "status": "ok",
+            "kernelRestarted": true,
+            "durationMs": 12,
+            "stdout": "hi",
+            "displays": [{ "mime": "application/json", "data": { "ok": true } }],
+            "attachments": [{ "mimeType": "image/png", "data": "AAAA", "bytes": 3 }],
+        })
     );
 }
 

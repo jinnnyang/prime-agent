@@ -409,6 +409,8 @@ mod tests {
             result: None,
             diffs: None,
             attachments: None,
+            // @fork-change: web-protocol | ADD | symbols=settled_result | why=Fill the new execute result displays field in test fixtures | ref=base:ed568f8de
+            displays: None,
             sent_agent_messages: None,
             bash_commands: None,
             transcript_reads: None,

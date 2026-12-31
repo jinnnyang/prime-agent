@@ -591,6 +591,8 @@ pub(crate) fn convert_execute_result(
                 path: attachment.path,
             })
             .collect(),
+        // @fork-change: web-protocol | ADD | symbols=convert_execute_result | why=Forward kernel rich displays into the tool-facing execute result | ref=base:ed568f8de
+        displays: result.displays.unwrap_or_default(),
         diffs: result.diffs.unwrap_or_default(),
         sent_agent_messages: result.sent_agent_messages.unwrap_or_default(),
         bash_commands: result.bash_commands,

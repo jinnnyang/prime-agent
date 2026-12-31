@@ -1,13 +1,14 @@
 //! Event dispatch: kernel protocol events routed to streams, display updates,
 //! and background output buffers.
 
+// @fork-change: web-protocol | MODIFY | symbols=Inner::dispatch_display | why=Import the host-internal display MIME prefix for rich display filtering | ref=base:ed568f8de
 use super::{
     append_truncated, lock, parse_attachment_display, parse_diff_display, parse_sent_agent_message,
     Arc, Event, ExecBuffers, ExecuteStatus, Guarded, Inner, KernelBashActivity, KernelBashCommands,
     KernelError, StreamName, Value, AGENT_MESSAGE_DISPLAY_MIME, ATTACHMENT_DISPLAY_MIME,
     BASH_ACTIVITY_DISPLAY_MIME, BASH_COMMAND_DISPLAY_MIME, DIFF_DISPLAY_MIME,
-    INBOX_MESSAGE_DISPLAY_MIME, MAX_ATTACHMENT_DATA_CHARS, MAX_BACKGROUND_OUTPUT_CHARS,
-    TRANSCRIPT_READ_DISPLAY_MIME,
+    INBOX_MESSAGE_DISPLAY_MIME, INTERNAL_DISPLAY_MIME_PREFIX, MAX_ATTACHMENT_DATA_CHARS,
+    MAX_BACKGROUND_OUTPUT_CHARS, TRANSCRIPT_READ_DISPLAY_MIME,
 };
 
 impl Inner {
@@ -262,6 +263,18 @@ impl Inner {
                 }
             }
         }
+        // @fork-change: web-protocol | ADD | symbols=Inner::dispatch_display | why=Collect arbitrary non-internal emit MIME payloads as ordered rich displays | ref=base:ed568f8de
+        if let Some(entries) = data.as_object() {
+            for (mime, payload) in entries {
+                if mime.starts_with(INTERNAL_DISPLAY_MIME_PREFIX) {
+                    continue;
+                }
+                buffers.displays.push(serde_json::json!({
+                    "mime": mime,
+                    "data": payload,
+                }));
+            }
+        }
     }
 
     /// Unattributed stream text: attached to the newest running cell's
@@ -441,6 +454,24 @@ mod tests {
             });
         }
         assert_eq!(lock(&execution.buffers).inbox_messages, messages);
+        // @fork-change: web-protocol | ADD | symbols=inbox_message_displays_collect_into_the_owning_cell | why=Cover rich display collection and internal MIME filtering | ref=base:ed568f8de
+        // Rich emit() payloads collect in order; the host-internal MIME
+        // namespace is filtered out of user displays.
+        manager.inner.handle_event(Event::Display {
+            id: Some("cell-1".to_string()),
+            data: json!({
+                "text/plain": "hello",
+                "application/vnd.prime-agent.custom+json": { "ignored": true },
+                "image/png": { "data": "AAAA" },
+            }),
+        });
+        assert_eq!(
+            lock(&execution.buffers).displays,
+            vec![
+                json!({ "mime": "text/plain", "data": "hello" }),
+                json!({ "mime": "image/png", "data": { "data": "AAAA" } }),
+            ]
+        );
     }
 
     #[test]

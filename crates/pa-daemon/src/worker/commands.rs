@@ -136,6 +136,10 @@ impl Worker {
                 self.handle_kernel_bash_activity(command_type, payload)
                     .await
             }
+            // @fork-change: web-protocol | ADD | symbols=Worker::dispatch | why=Dispatch the direct Python cell, cancellation, and namespace listing commands | ref=base:ed568f8de
+            "execute_python_cell" => self.handle_execute_python_cell(payload).await,
+            "stop_python_cell" => self.handle_stop_python_cell(payload),
+            "list_python_names" => self.handle_list_python_names(payload).await,
             "append_custom_message" => self.handle_append_custom_message(payload),
             "restore_next_turn" => self.handle_restore_next_turn(payload),
             "restore_actions" => self.handle_restore_actions(payload),

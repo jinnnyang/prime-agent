@@ -24,6 +24,8 @@ pub(super) struct ExecBuffers {
     pub(super) result: Option<String>,
     pub(super) diffs: Vec<KernelDiffDisplay>,
     pub(super) attachments: Vec<KernelAttachment>,
+    // @fork-change: web-protocol | ADD | symbols=ExecBuffers | why=Hold rich display payloads collected during one cell execution | ref=base:ed568f8de
+    pub(super) displays: Vec<Value>,
     pub(super) attachment_oversized: bool,
     pub(super) sent_agent_messages: Vec<KernelSentAgentMessage>,
     pub(super) bash_commands: Option<KernelBashCommands>,
@@ -115,6 +117,8 @@ impl InternalExecuteResult {
                 result: None,
                 diffs: None,
                 attachments: None,
+                // @fork-change: web-protocol | ADD | symbols=InternalExecuteResult::aborted | why=Fill the new execute result displays field for aborted results | ref=base:ed568f8de
+                displays: None,
                 sent_agent_messages: None,
                 bash_commands: None,
                 transcript_reads: None,
@@ -146,6 +150,8 @@ impl InternalExecuteResult {
                 result: None,
                 diffs: None,
                 attachments: None,
+                // @fork-change: web-protocol | ADD | symbols=InternalExecuteResult::detached | why=Fill the new execute result displays field for detached results | ref=base:ed568f8de
+                displays: None,
                 sent_agent_messages: None,
                 bash_commands: None,
                 transcript_reads: None,
@@ -180,6 +186,8 @@ impl InternalExecuteResult {
                 result: None,
                 diffs: None,
                 attachments: None,
+                // @fork-change: web-protocol | ADD | symbols=InternalExecuteResult::forced_stop | why=Fill the new execute result displays field for forced-stop results | ref=base:ed568f8de
+                displays: None,
                 sent_agent_messages: None,
                 bash_commands: None,
                 transcript_reads: None,

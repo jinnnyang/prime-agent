@@ -461,6 +461,19 @@ const WIRE_FIXTURES: &[(&str, &str)] = &[
         "get_entry_payload",
         r#"{"type": "get_entry_payload", "activeSessionId": "sess", "entryId": "m1"}"#,
     ),
+    // @fork-change: web-protocol | ADD | symbols=WIRE_FIXTURES | why=Cover the direct Python cell, cancellation, and namespace listing command types | ref=base:ed568f8de
+    (
+        "execute_python_cell",
+        r#"{"type": "execute_python_cell", "activeSessionId": "sess", "cellId": "c1", "code": "1 + 1"}"#,
+    ),
+    (
+        "stop_python_cell",
+        r#"{"type": "stop_python_cell", "activeSessionId": "sess", "cellId": "c1"}"#,
+    ),
+    (
+        "list_python_names",
+        r#"{"type": "list_python_names", "activeSessionId": "sess"}"#,
+    ),
 ];
 
 #[test]

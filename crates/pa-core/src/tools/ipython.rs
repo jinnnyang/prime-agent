@@ -63,6 +63,10 @@ pub struct ExecuteResult {
     pub background_output: Option<String>,
     pub error: Option<KernelErrorInfo>,
     pub attachments: Vec<KernelAttachment>,
+    // @fork-change: web-protocol | ADD | symbols=ExecuteResult::displays | why=Carry non-internal rich emit displays on settled cell results | ref=base:ed568f8de
+    /// Rich display payloads emitted via `emit()` (non-internal MIME types),
+    /// each `{mime, data}` in emit order.
+    pub displays: Vec<serde_json::Value>,
     /// File edits displayed by this cell, in order.
     pub diffs: Vec<crate::kernel::shared::KernelDiffDisplay>,
     /// Agent messages sent from this cell, in order (TS
@@ -313,6 +317,10 @@ pub fn settled_cell_details(details: &mut serde_json::Value, result: &ExecuteRes
         });
         details["errorEname"] = json!(error.ename);
     }
+    // @fork-change: web-protocol | ADD | symbols=settled_cell_details | why=Publish rich emit displays on python_repl tool details | ref=base:ed568f8de
+    if !result.displays.is_empty() {
+        details["displays"] = json!(result.displays);
+    }
     if !result.diffs.is_empty() {
         details["diffs"] = json!(result
             .diffs
@@ -354,6 +362,67 @@ pub fn settled_cell_details(details: &mut serde_json::Value, result: &ExecuteRes
             .map(sent_agent_message_json)
             .collect::<Vec<_>>());
     }
+}
+
+// @fork-change: web-protocol | ADD | symbols=user_python_cell_details | why=Shape direct user Python cell results with rich displays and attachment data | ref=base:ed568f8de
+/// The wire details of one user-run Python cell (`execute_python_cell`).
+/// It mirrors the model-facing `python_repl` details and additionally
+/// carries each attachment's base64 payload so the web UI can render rich
+/// output directly. Attachments stay out of the model transcription path:
+/// this shape is only the command response.
+#[must_use]
+pub fn user_python_cell_details(
+    result: &ExecuteResult,
+    kernel_restarted: bool,
+) -> serde_json::Value {
+    let status = match result.status {
+        ExecuteStatus::Ok => "ok",
+        ExecuteStatus::Error => "error",
+        ExecuteStatus::Aborted => "aborted",
+    };
+    let mut details = json!({
+        "status": status,
+        "kernelRestarted": kernel_restarted,
+    });
+    if let Some(duration) = result.duration_ms {
+        details["durationMs"] = json!(duration);
+    }
+    if !result.stdout.is_empty() {
+        details["stdout"] = json!(result.stdout);
+    }
+    if !result.stderr.is_empty() {
+        details["stderr"] = json!(result.stderr);
+    }
+    if let Some(result_text) = &result.result {
+        details["result"] = json!(result_text);
+    }
+    if !result.inbox_messages.is_empty() {
+        details["inboxMessages"] = json!(result.inbox_messages);
+    }
+    if let Some(background) = &result.background_output {
+        details["backgroundOutput"] = json!(background);
+    }
+    settled_cell_details(&mut details, result);
+    if !result.attachments.is_empty() {
+        details["attachments"] = json!(result
+            .attachments
+            .iter()
+            .map(|attachment| {
+                let mut row = serde_json::Map::new();
+                row.insert("mimeType".to_string(), json!(attachment.mime_type));
+                row.insert("data".to_string(), json!(attachment.data));
+                if let Some(path) = &attachment.path {
+                    row.insert("path".to_string(), json!(path));
+                }
+                row.insert(
+                    "bytes".to_string(),
+                    json!(base64_byte_length(&attachment.data)),
+                );
+                serde_json::Value::Object(row)
+            })
+            .collect::<Vec<_>>());
+    }
+    details
 }
 
 /// Decoded byte length of a base64 payload, without materializing it.
