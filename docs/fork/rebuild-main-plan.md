@@ -9,22 +9,31 @@ Rebase update (2026-12-30, later the same day): upstream gained 7 commits (`06a1
 - After rebasing, the per-branch diffs change shape, so file-level `@fork-change` markers were (re)added at the top of files whose hunks lost marker coverage (fork-release 14 files, self-hosted-catalog 4, native-windows-runtime 77 incl. `vendor/crossterm`, preserve-session-history 1).
 - Known pre-existing local test failures on the new base (verified consistent across all nine branches, so not rebase regressions): `supervisor`/`supervisor_roster`/`supervisor_roster_seed` (17, spawn real worker subprocesses), plus flaky singletons `daemon_client::socket_close_reports_daemon_closing_reason`, `model_catalog::reload_updates_live_rlm_find_models_registry`, `kernel::manager::requests::detach_tests::a_stale_retirement_never_touches_the_replacement_cell` (each passes in isolation).
 
+Rebase update (2027-01-01): upstream gained 9 commits (`40033cd5f`..`f6c49cf45`). All nine branches were rebased onto `f6c49cf45`, gates rerun per branch (fmt, workspace clippy, crate lib tests, checker), and force-pushed with lease. `web-protocol` (not in the rebuild set) was rebased and pushed too. Rebase notes:
+
+- `web-protocol` vs upstream `#4763` (`command_type_names!` macro consolidation) conflicted in `crates/pa-daemon/src/protocol.rs`: the branch's new commands were merged into the macro list and `factory_activity`/`worker_idle_passivation` appended to `KNOWN_COMMAND_TYPES` through the macro const.
+- Review caught a non-textual clash left by the auto-merge: upstream `#4763` added a loop to `unknown_type_keeps_the_ts_error_string` asserting malformed `factory_activity`/`worker_idle_passivation` report `Unknown`, contradicting the branch semantic (they are registered and report `Invalid`). The loop was removed (the branch's `malformed_factory_activity_and_idle_passivation_are_invalid` covers it), the duplicated `worker_idle_passivation` fixture dropped, and the stale `protocol.rs` comment fixed. `cargo test -p pa-daemon --test command_breadth` passes 3/3.
+- `preserve-session-history` conflict in `crates/pa-daemon/src/acp/sessions.rs` (branch busy refusal + upstream `.to_string()`) and `crates/pa-daemon/src/session_store/tests.rs` (both sides' new tests kept). Its test `a_saved_session_listing_hides_unnamed_empty_sessions` was missing the `include_passive_children` / `root_session_file` fields since an earlier rebase (the lib-test build failed); filled in.
+- `remove-mandatory-login` conflict in `crates/pa-tui/src/session_ui/model_picker.rs`: branch deletion of `apply_prime_inference_default_model` + added `fetch_models_for_provider` kept, upstream `sync_context_window` grafted back.
+- `native-windows-runtime` clippy failure on non-Windows: two `unused_mut` (`system_prompt.rs`, `tests/prompt_guards.rs`; the `mut` is only used under `#[cfg(windows)]`) got `#[cfg_attr(not(windows), allow(unused_mut))]`.
+- Known pre-existing local test failures on the new base: same classes as before (`supervisor`/`supervisor_roster*` environment failures; the macOS-only flake `socket_close_reports_daemon_closing_reason` reproduced on clean `f6c49cf45` 20/40 — `EINVAL` from `UnixStream::set_read_timeout`, not a rebase regression; plus `model_catalog` / `detach_tests` / `session_custom` singletons).
+
 ## Current state (verified)
 
 | Ref | Tip | Note |
 | --- | --- | --- |
-| `upstream-main` | `ed568f8de` | default branch, merge base for everything (updated 2026-12-30 from `1e2bfc6b2`: upstream gained 7 commits, 5 perf + 2 feat) |
+| `upstream-main` | `f6c49cf45` | default branch, merge base for everything (updated 2027-01-01 from `ed568f8de`: upstream gained 9 commits) |
 | `main` | `859afe59a` | old main (sync-upstream-8 era); `old-main` (`44ebccc28`) is an older snapshot |
-| `fork-release` | `f84378c03` | rebased onto `ed568f8de` |
-| `docker-support` | `cbfa878ae` | rebased onto `ed568f8de` |
-| `self-hosted-catalog` | `c83ae9f4f` | rebased onto `ed568f8de` |
-| `remove-mandatory-login` | `b8e7f3eaa` | rebased onto `ed568f8de` |
-| `isolate-kernel-venv` | `c758bd4d2` | rebased onto `ed568f8de` |
-| `native-windows-runtime` | `6c3d585d8` | rebased onto `ed568f8de` (two commits replayed) |
-| `preserve-session-history` | `bdb7f699e` | rebased onto `ed568f8de`; one real conflict vs upstream `#4747`, resolved by keeping the catalog-index architecture and grafting `saved_session_is_visible` |
-| `support-android-termux` | `271e852f5` | rebased onto `ed568f8de` |
-| `redteam-posture` | `8b993e73f` | rebased onto `ed568f8de` |
-| `refactor/plan-docs` | `f1c150215` | this document |
+| `fork-release` | `63792689be` | rebased onto `f6c49cf45` |
+| `docker-support` | `8007adf524` | rebased onto `f6c49cf45` |
+| `self-hosted-catalog` | `8203e33eb7` | rebased onto `f6c49cf45` |
+| `remove-mandatory-login` | `1339e0a68e` | rebased onto `f6c49cf45` (conflict in `model_picker.rs`, `sync_context_window` grafted back) |
+| `isolate-kernel-venv` | `86dd53ed8d` | rebased onto `f6c49cf45` |
+| `native-windows-runtime` | `6a35842b49` | rebased onto `f6c49cf45` (two commits replayed) |
+| `preserve-session-history` | `894086f8d1` | rebased onto `f6c49cf45`; conflicts in `acp/sessions.rs` (busy refusal + upstream `.to_string()`) and `session_store/tests.rs` (both sides' tests kept) |
+| `support-android-termux` | `43008df691` | rebased onto `f6c49cf45` |
+| `redteam-posture` | `d1b19e5482` | rebased onto `f6c49cf45` |
+| `refactor/plan-docs` | `7d0624feb2` + this update | this document |
 | `integration` | (deleted) | stale sync-upstream-8 rebuild leftover at `c5aac15cb`, deleted |
 | releases/tags | `nightly`, `v0.12.0`-`v0.12.4`, `v0.12.5-beta.*` | owned by the old fork-release automation, all pointing into old main history |
 
