@@ -75,6 +75,7 @@ Feature branches mark every contiguous `.rs` source change with a machine-readab
 
 The rebase step is automated once a week (a scheduled workflow plus manual dispatch), so a routine upstream move does not need hand rebasing; a conflict stops the run and leaves the rest to a human.
 
+- Manual runbook for conflicts, semantic audit, gates, and the lease push: [upstream-sync-runbook.md](upstream-sync-runbook.md).
 - Trigger: one weekly schedule and `workflow_dispatch` only. The sync job itself pushes `upstream-main`, so it must not subscribe to `upstream-main` pushes — a push-triggered sync would re-trigger itself.
 - Token: a GitHub App installation token with `contents: write`, never `GITHUB_TOKEN`: pushes made with `GITHUB_TOKEN` fire no `pull_request` synchronize events, so PR checks would not rerun after a rebase.
 - Order and membership: the branch-map order is the rebase order, and only branches listed there with Status `active` are touched. `refactor/*`, `backup-*`, and WIP branches are never rebased.
