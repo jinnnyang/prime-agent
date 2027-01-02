@@ -18,22 +18,30 @@ Rebase update (2027-01-01): upstream gained 9 commits (`40033cd5f`..`f6c49cf45`)
 - `native-windows-runtime` clippy failure on non-Windows: two `unused_mut` (`system_prompt.rs`, `tests/prompt_guards.rs`; the `mut` is only used under `#[cfg(windows)]`) got `#[cfg_attr(not(windows), allow(unused_mut))]`.
 - Known pre-existing local test failures on the new base: same classes as before (`supervisor`/`supervisor_roster*` environment failures; the macOS-only flake `socket_close_reports_daemon_closing_reason` reproduced on clean `f6c49cf45` 20/40 — `EINVAL` from `UnixStream::set_read_timeout`, not a rebase regression; plus `model_catalog` / `detach_tests` / `session_custom` singletons).
 
+Rebase update (2027-01-02): upstream gained 13 commits (`f6c49cf45`..`2a0963719`, mostly module splits, inline-test extraction, and helper unification). All ten branches were rebased onto `2a0963719` and force-pushed with lease. Rebase notes:
+
+- Five branches replayed clean (`docker-support`, `self-hosted-catalog`, `remove-mandatory-login`, `isolate-kernel-venv`, `support-android-termux`). Five conflicted because upstream split the modules they touched: `web-protocol` (`worker/connection.rs` → `worker/connection/attach.rs`, `kernel/manager` → `state.rs`, `agent_engine/lifecycle.rs` → `lifecycle/commands.rs`, `worker.rs` → `worker/wiring.rs`, inline ipython tests → `tools/ipython/tests.rs`), `fork-release` (upstream extracted `installer.rs` tests vs the fork's `installer/` directory module — the fork layout and its `tests.rs` were kept; `pa-tui/input` tests → `input/tests.rs`), `native-windows-runtime` (`session_ui/prompt.rs` → `prompt/draft.rs`, `repl.py` → `repl/snapshot.py`), `preserve-session-history` (`worker.rs` → `worker/refinement.rs`, `turn.rs` → `turn/engine.rs`), `redteam-posture` (`models/resolver` / `provider_failover` tests → `tests.rs`, `supervisor/worker_lifecycle.rs` → `worker_lifecycle/launch.rs`).
+- `fork-release` carried a pre-existing Windows-only compile error (`installer/tests.rs`: `the_power_shell_leg_runs_a_script_the_funnel_wrote` called the old 3-arg `installer_child`); fixed to match its sibling test (4 args + `.expect`). The Windows target check cannot run on this Mac (no `x86_64-w64-mingw32-gcc` for `cc-rs`).
+- Upstream `2a0963719` itself fails `cargo clippy --workspace --all-targets -- -D warnings` on an unused import in `crates/pa-perf/src/bench/runner/scenarios.rs` (`IDLE_WINDOW`, from upstream `#4774`); the gate ran `--exclude pa-perf` plus a separate `pa-perf` clippy (same single error on every branch).
+- Audit fixes folded in: `preserve-session-history` marker `symbols=` → `drive_engine_events` and branch doc paths; `native-windows-runtime` dropped a stray `prompt.rs` marker left by conflict resolution.
+- Same local test failure classes as before; four one-off failures in the full-suite runs (`skill_probe_*` ×2 on `isolate-kernel-venv`, `kill_cancels_a_mid_provider_wait_turn_and_surfaces_the_aborted_row` on `remove-mandatory-login`, `the_create_config_key_override_never_store_swaps` on `support-android-termux`) all pass in isolation.
+
 ## Current state (verified)
 
 | Ref | Tip | Note |
 | --- | --- | --- |
-| `upstream-main` | `f6c49cf45` | default branch, merge base for everything (updated 2027-01-01 from `ed568f8de`: upstream gained 9 commits) |
+| `upstream-main` | `2a0963719` | default branch, merge base for everything (updated 2027-01-02 from `f6c49cf45`: upstream gained 13 commits) |
 | `main` | `859afe59a` | old main (sync-upstream-8 era); `old-main` (`44ebccc28`) is an older snapshot |
-| `fork-release` | `63792689be` | rebased onto `f6c49cf45` |
-| `docker-support` | `8007adf524` | rebased onto `f6c49cf45` |
-| `self-hosted-catalog` | `8203e33eb7` | rebased onto `f6c49cf45` |
-| `remove-mandatory-login` | `1339e0a68e` | rebased onto `f6c49cf45` (conflict in `model_picker.rs`, `sync_context_window` grafted back) |
-| `isolate-kernel-venv` | `86dd53ed8d` | rebased onto `f6c49cf45` |
-| `native-windows-runtime` | `6a35842b49` | rebased onto `f6c49cf45` (two commits replayed) |
-| `preserve-session-history` | `894086f8d1` | rebased onto `f6c49cf45`; conflicts in `acp/sessions.rs` (busy refusal + upstream `.to_string()`) and `session_store/tests.rs` (both sides' tests kept) |
-| `support-android-termux` | `43008df691` | rebased onto `f6c49cf45` |
-| `redteam-posture` | `d1b19e5482` | rebased onto `f6c49cf45` |
-| `refactor/plan-docs` | `7d0624feb2` + this update | this document |
+| `fork-release` | `1dad259e6c` | rebased onto `2a0963719`; kept fork `installer/` directory module (upstream split `installer.rs` tests) |
+| `docker-support` | `cbe691d9a1` | rebased onto `2a0963719` |
+| `self-hosted-catalog` | `6ef7d4da09` | rebased onto `2a0963719` |
+| `remove-mandatory-login` | `8489330942` | rebased onto `2a0963719` |
+| `isolate-kernel-venv` | `f521e55762` | rebased onto `2a0963719` |
+| `native-windows-runtime` | `90c9e675f4` | rebased onto `2a0963719` (two commits replayed; marker fix in commit 2) |
+| `preserve-session-history` | `3d31647aac` | rebased onto `2a0963719`; conflict resolutions in `worker/refinement.rs` and `worker/turn/engine.rs` |
+| `support-android-termux` | `a3bd93b161` | rebased onto `2a0963719` |
+| `redteam-posture` | `d625490d8a` | rebased onto `2a0963719`; tests moved into `tests.rs`, conflict in `worker_lifecycle/launch.rs` |
+| `refactor/plan-docs` | `9c4bef4849` + this update | this document |
 | `integration` | (deleted) | stale sync-upstream-8 rebuild leftover at `c5aac15cb`, deleted |
 | releases/tags | `nightly`, `v0.12.0`-`v0.12.4`, `v0.12.5-beta.*` | owned by the old fork-release automation, all pointing into old main history |
 

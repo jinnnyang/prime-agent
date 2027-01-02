@@ -35,6 +35,8 @@ Conflicts mean "text collided". The dangerous failures are silent auto-merges.
 - Checker: `python3 ~/.cache/pa-gate/check_annot.py --base <new_tip> --branch <slug>`. It reads the committed tree only — rerun after every amend.
 - Local failures: run a baseline on a clean `<new_tip>` before calling anything flaky, and re-quantify each round instead of trusting an old label (the `socket_close_reports_daemon_closing_reason` test was 50% broken on clean upstream: `EINVAL` from `UnixStream::set_read_timeout`).
 - Known macOS-only failures: `supervisor::*` / `supervisor_roster*` (17-18; long AF_UNIX temp paths, real worker subprocesses), the socket_close test above, and singleton flakes (`model_catalog::reload_updates_live_rlm_find_models_registry`, `kernel::manager::requests::detach_tests::a_stale_retirement_never_touches_the_replacement_cell`, `session_custom::tests::reload_parks_the_engine_reload_off_the_runtime`).
+- Baseline clippy exception (2027-01-02): upstream `2a0963719` fails `cargo clippy --workspace --all-targets -- -D warnings` on an unused import in `crates/pa-perf/src/bench/runner/scenarios.rs` (`IDLE_WINDOW`, from `#4774`). Run `cargo clippy --workspace --exclude pa-perf --all-targets -- -D warnings` and a separate `cargo clippy -p pa-perf --all-targets -- -D warnings` to isolate it.
+- `#[cfg(windows)]` tests never compile on macOS: a signature change can leave a Windows-only test with E0061 for weeks (`fork-release` `installer/tests.rs`). After changing a signature, grep its `#[cfg(windows)]` call sites. `cargo check --target x86_64-pc-windows-gnu` dies in `cc-rs` on this Mac (no `x86_64-w64-mingw32-gcc`).
 
 ## 5. Push
 
