@@ -7,7 +7,7 @@ How to move the capability branches onto a newer `upstream-main` without losing 
 - Confirm the real upstream tip before touching anything: `gh api repos/PrimeIntellect-ai/prime-agent/commits/main --jq .sha` (or `git ls-remote https://github.com/PrimeIntellect-ai/prime-agent.git refs/heads/main`). A truncated local fetch once made an old commit look like the tip.
 - Record the old upstream tip (`git rev-parse upstream-main`); it is the `--onto` base and the low end of the `range-diff` range.
 - Put worktrees under `~` (e.g. `~/wt-pa-rb`) and logs under `~/.cache/pa-gate/`; `/tmp` is periodically wiped.
-- Export the annotation checker: `git show origin/refactor/plan-docs:scripts/fork/check_branch_annotations.py > ~/.cache/pa-gate/check_annot.py`.
+- Export the annotation checker (fetch first so the tracking ref is current): `git fetch origin && git show origin/refactor/plan-docs:scripts/fork/check_branch_annotations.py > ~/.cache/pa-gate/check_annot.py`.
 - GitHub SSH occasionally times out; wrap commands with `GIT_SSH_COMMAND='ssh -o ConnectTimeout=20'`.
 
 ## 2. Rebase the branches
@@ -15,6 +15,8 @@ How to move the capability branches onto a newer `upstream-main` without losing 
 - `git worktree add ~/wt-pa-rb --detach <new_tip>`; per active branch `git checkout -b rb-<slug> fork/<slug>` then `git rebase <new_tip>`.
 - Keep feature branches linear and one logical commit per capability. Fold later corrections into the commit that introduced them: `git commit --fixup=<sha>` then `GIT_SEQUENCE_EDITOR=true git rebase -i --autosquash <new_tip>`.
 - Resolution rules: hold the fork semantics (never trade a fork behavior for an upstream test assertion), keep both sides' edits, keep `@fork-change` markers covering every changed Rust hunk.
+- When upstream restructured the code the branch edited (e.g. an array plus a match fn collapsed into a macro), take the upstream shape as the single source and re-express the branch's additions inside it; do not resurrect the deleted shape.
+- Leave the primary checkout alone — it may hold an active dev branch (e.g. `web-protocol`); all rebase work happens in the worktree.
 - Per conflict, `cargo check -p <crate>` is a fast smoke — it does not compile test targets.
 
 ## 3. Semantic audit (the step text merges do not give you)
@@ -56,3 +58,4 @@ Conflicts mean "text collided". The dangerous failures are silent auto-merges.
 - macOS ships no `timeout(1)`.
 - `git fetch <url> '+refs/heads/*:refs/remotes/fork/*'` needs the `+` to update non-fast-forward refs.
 - The annotation checker reads `git diff <base>..HEAD`; uncommitted edits do not count.
+- Do not edit a test string to make the checker's hunk alignment pass (an earlier round renamed an `.expect(...)` message); add or move a marker at the hunk instead.
