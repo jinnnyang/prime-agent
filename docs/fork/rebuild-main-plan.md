@@ -26,12 +26,23 @@ Rebase update (2027-01-02): upstream gained 13 commits (`f6c49cf45`..`2a0963719`
 - Audit fixes folded in: `preserve-session-history` marker `symbols=` → `drive_engine_events` and branch doc paths; `native-windows-runtime` dropped a stray `prompt.rs` marker left by conflict resolution.
 - Same local test failure classes as before; four one-off failures in the full-suite runs (`skill_probe_*` ×2 on `isolate-kernel-venv`, `kill_cancels_a_mid_provider_wait_turn_and_surfaces_the_aborted_row` on `remove-mandatory-login`, `the_create_config_key_override_never_store_swaps` on `support-android-termux`) all pass in isolation.
 
+Cutover (2027-01-02, later the same day): `main` was rebuilt and pushed; the default-branch flip is pending (see below). The rebuild cherry-picked the capability branches in the merge order above onto `2a0963719` — all except `redteam-posture` — producing a linear `upstream + 14 commits` tip (`5d687d11b3`):
+
+- Merged: preserve-session-history, isolate-kernel-venv, native-windows-runtime (2 commits), support-android-termux, remove-mandatory-login, self-hosted-catalog, docker-support, fork-release, web-protocol (5 commits). AGENTS.md branch-rule sections unioned; the fork-release x docker-support conflicts (ci.yml verify steps, Makefile `.PHONY`/docker-gates, `installer_platform_map.rs` test blocks, `install-rust.sh` ownership marker) were combined on both sides.
+- **Redteam policy change:** `redteam-posture` no longer merges into `main` at all. It keeps following `upstream-main` per rebase round and is built locally only (binaries are produced from local builds, never published from the fork repo). The weekly automation, once built, must exclude it from the rebuild set.
+- Gates on the rebuilt `main`: fmt clean; workspace clippy clean (`--exclude pa-perf`, upstream `#4774` baseline); annotation check (relaxed-slug variant accepting the nine capability slugs) clean — 358 markers cover 657 changed Rust hunks; `cargo test --workspace --no-fail-fast` 7033 passed / 64 failed. The 64 failures match the bare-upstream baseline on this Mac (spawn-real-worker supervisor/daemon e2e classes; live e2e reading the stale machine kernel-venv rlm) except: `skill_probe_*` x2 (load flakes, pass isolated) and three branch-inherited failures that fail identically on their owning branches — `a_saved_session_listing_hides_unnamed_empty_sessions` (preserve) and `fresh_home_runs_the_full_sign_in_flow_to_completion` / `esc_on_the_welcome_block_leaves_onboarding_open_for_the_next_launch` (remove-login's provider-first onboarding vs its own and upstream's TUI e2e). Zero merge-introduced failures; the three are branch debt to fix on `main` as follow-ups.
+- Function smokes: docker launcher contract 12/12; `cargo build --release --workspace` 12m41s; catalog bundling works. Two packaging steps cannot run on this Mac: `test_catalog_assets.py` invokes `gcc -Wl,--build-id` (GNU-ld only flag; upstream CI is Linux), and `assemble_artifacts.py` needs `cargo-about` (installed by the CI action).
+- Destructive steps: `main` pushed as a new branch (the remote had no `main`; old tip `859afe59a` is kept locally as `pre-cutover-main` for rollback). Default-branch flip `upstream-main` → `main` done by the owner in the GitHub web UI (the local `gh` token is the `mistfolio` account without admin on `jinnnyang/prime-agent`, so it could not PATCH).
+- Cleanup: the remote now holds only `main`, `redteam-posture`, `refactor/plan-docs`, `upstream-main`; local branches are the same set plus `pre-cutover-main`. The stale local capability branches and all `rb-*` copies were deleted.
+
 ## Current state (verified)
+
+Branch tips below were the pre-cutover values of 2027-01-02; the capability branches were deleted after the cutover (their content lives on `main` as the cherry-picked commits above).
 
 | Ref | Tip | Note |
 | --- | --- | --- |
-| `upstream-main` | `2a0963719` | default branch, merge base for everything (updated 2027-01-02 from `f6c49cf45`: upstream gained 13 commits) |
-| `main` | `859afe59a` | old main (sync-upstream-8 era); `old-main` (`44ebccc28`) is an older snapshot |
+| `upstream-main` | `2a0963719` | upstream mirror and rebase base; the default branch is `main` since 2027-01-02 |
+| `main` | `5d687d11b3` | rebuilt 2027-01-02: upstream + the nine non-redteam capabilities incl. web-protocol (linear, no merge commits); `pre-cutover-main` keeps `859afe59a` |
 | `fork-release` | `1dad259e6c` | rebased onto `2a0963719`; kept fork `installer/` directory module (upstream split `installer.rs` tests) |
 | `docker-support` | `cbe691d9a1` | rebased onto `2a0963719` |
 | `self-hosted-catalog` | `6ef7d4da09` | rebased onto `2a0963719` |
